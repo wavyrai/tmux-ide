@@ -991,6 +991,9 @@ describe("a tmux that stops answering while a folder is opened", () => {
 
   it("registers a session that the catalog found while it was made", async () => {
     const { registry, tmux, identity } = rig();
+    // Somebody else's, found as well: it stays.
+    registry.add({ name: "other", sessionName: "other", projectDir: "/other" });
+    registry.volatile.add("other");
     const answer = tmux.run;
     tmux.run = async (args) => {
       const output = await answer(args);
@@ -1003,8 +1006,11 @@ describe("a tmux that stops answering while a folder is opened", () => {
     };
     const { authority } = rig({ registry, tmux });
     expect(await authority.open(request())).toMatchObject({ outcome: "created" });
-    expect(registry.workspaces).toMatchObject([{ configKind: "none" }]);
-    expect(registry.volatile.size).toBe(0);
+    expect(registry.workspaces).toMatchObject([
+      { name: "other" },
+      { name: identity.workspaceName, configKind: "none" },
+    ]);
+    expect([...registry.volatile]).toEqual(["other"]);
   });
 });
 

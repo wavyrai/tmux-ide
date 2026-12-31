@@ -26,8 +26,15 @@ it("lets tmux start no server, except once for a new session that may (#1241)", 
   starting(["list-sessions"]);
   starting(["new-session", "-d"]);
   starting(["new-session", "-d"]);
+  const startingAsync = createPinnedWorkspaceTmuxAsyncRunner(authority, { mayStartServer: true });
+  await startingAsync(["list-sessions"]);
+  await startingAsync(["new-session", "-d"]);
+  await startingAsync(["new-session", "-d"]);
   expect(calls()).toEqual([
     "-L x -N -u new-session -d",
+    "-L x -N -u new-session -d",
+    "-L x -N -u list-sessions",
+    "-L x -u new-session -d",
     "-L x -N -u new-session -d",
     "-L x -N -u list-sessions",
     "-L x -u new-session -d",

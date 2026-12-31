@@ -262,6 +262,25 @@ describe("FleetLifecycleAuthority", () => {
       expect(calls.some(([command]) => command === "new-session")).toBe(false);
     });
 
+    it.each([
+      ["with another name", (name: string) => [name, "my build"]],
+      ["made for another workspace", (name: string) => ["other", name]],
+    ])("leaves the session of another request %s alone", async (_, row) => {
+      const asked = { ...input, cwd: root() };
+      const { workspaceName } = await rig().authority.createSession(OPERATION, GENERATION, asked);
+      const [madeFor, name] = row(workspaceName);
+      const listing = `900\t$7\t1234567890\t${OPERATION}/${madeFor}\t${name}\n`;
+      const { authority, calls } = rig((args) => {
+        if (args[1] === "list-sessions") return listing;
+        return args[1] === "show-environment" ? ownRequest(listing, args[3]!) : null;
+      });
+      const again = await authority.createSession(randomUUID(), GENERATION, asked);
+      expect(again.outcome).toBe("created");
+      expect(calls.some((args) => args.includes("$7:") && args[1] !== "show-environment")).toBe(
+        false,
+      );
+    });
+
     it("takes no session that only shows tmux's global value (#1256)", async () => {
       const cwd = root();
       const { workspaceName } = await rig().authority.createSession(OPERATION, GENERATION, {
