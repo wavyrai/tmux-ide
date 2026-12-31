@@ -14,8 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest limits, with the fix", ref: 92d3741054e8dfc8d3818e18ae50c05a741b3e3b, files: "src/lib/tmux-limits-live.test.ts" }
-          - { name: "limits, undone", ref: 6af708e48440346d3eec4bd200e626a8a89d410a, files: "src/lib/tmux-limits-live.test.ts" }
+          - { name: "rest restore and upgrade", ref: d185eeedf4d3f428999ea39dd360210d2f7858c6, files: "src/restore-late-tmux-live.test.ts src/tmux-upgrade/upgrade-live.test.ts" }
+          - { name: "rest commands", ref: d185eeedf4d3f428999ea39dd360210d2f7858c6, files: "src/lib/no-answer-commands-live.test.ts src/tui/mirror/hosted-launch-live.test.ts" }
+          - { name: "rest limits and late server", ref: d185eeedf4d3f428999ea39dd360210d2f7858c6, files: "src/lib/tmux-limits-live.test.ts src/lib/__tests__/start-without-tmux-live.test.ts src/lib/daemon-tmux-server-proof-live.test.ts src/lib/tmux-server-empty-owner-live.test.ts " }
     steps:
       - uses: actions/checkout@v4
         with:
