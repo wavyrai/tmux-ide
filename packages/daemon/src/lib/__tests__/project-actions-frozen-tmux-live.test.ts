@@ -296,13 +296,16 @@ exec '${executable}' "$@"
       const record = (name: string) => {
         const program = join(root, name);
         if (!existsSync(program)) {
-          copyFileSync("/bin/cat", program);
+          // On Linux `cat` can be one program with many names, which refuses a new one.
+          copyFileSync(process.platform === "darwin" ? "/bin/cat" : "/bin/sh", program);
           // macOS ends a copy of its own programs that still has their signature.
           if (process.platform === "darwin")
             execFileSync("/usr/bin/codesign", ["-f", "-s", "-", program], { stdio: "ignore" });
         }
         writeFileSync(typed, "");
-        const command = `exec '${program}' > '${typed}'`;
+        const copy = `-c 'while IFS= read -r line; do printf "%s\\n" "$line"; done'`;
+        const args = process.platform === "darwin" ? "" : copy;
+        const command = `exec '${program}' ${args} > '${typed}'`;
         pane = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "=work:", command);
       };
       const read = () => readFileSync(typed, "utf8");
@@ -397,12 +400,16 @@ exec '${executable}' "$@"
     it("launches where no tmux is on the PATH, with and without the first cards (#1258)", async () => {
       const bin = join(root, "bin");
       mkdirSync(bin);
+      // By name: a system folder can have a link that leads nowhere.
+      const linked = new Set(["tmux"]);
       for (const folder of ["/bin", "/usr/bin"])
-        for (const name of readdirSync(folder))
-          if (name !== "tmux" && !existsSync(join(bin, name)))
-            symlinkSync(join(folder, name), join(bin, name));
+        for (const name of readdirSync(folder)) {
+          if (linked.has(name)) continue;
+          symlinkSync(join(folder, name), join(bin, name));
+          linked.add(name);
+        }
       // The second card is for people who have it.
-      if (!existsSync(join(bin, "claude"))) symlinkSync("/bin/sh", join(bin, "claude"));
+      if (!linked.has("claude")) symlinkSync("/bin/sh", join(bin, "claude"));
       for (const marker of ["welcomed", "integration-offered"])
         rmSync(join(root, "home", marker), { force: true });
       const path = process.env.PATH;
