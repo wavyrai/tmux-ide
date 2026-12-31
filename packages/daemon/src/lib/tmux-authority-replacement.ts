@@ -1,16 +1,14 @@
-import { execFile } from "node:child_process";
 import { lstatSync } from "node:fs";
 import { dirname } from "node:path";
-import { promisify } from "node:util";
 import {
   captureUnixSocketIdentity,
   revalidateUnixSocketIdentity,
 } from "./unix-socket-authority.ts";
 import type { WorkspacePaneTmuxAuthority } from "./workspace-pane-creation.ts";
+import { boundedTmuxRead } from "./bounded-tmux-read.ts";
 import { createTmuxSocketFence } from "./tmux-socket-fence.ts";
 import { tmuxServerProcessReplaced } from "./tmux-server-registration.ts";
 
-const execFileAsync = promisify(execFile);
 // tmux replaces a tab in display-message output under a minimal C locale.
 const SERVER_FORMAT = "#{socket_path}|#{pid}|#{start_time}";
 
@@ -43,20 +41,14 @@ export function createTmuxAuthorityReplacementProbe(
     authority.socketSelector.kind === "path"
       ? ["-S", authority.socketSelector.path]
       : ["-L", authority.socketSelector.name];
-  const readServer = async (args: string[]) =>
-    (
-      await execFileAsync(
-        authority.executablePath,
-        [...args, "-N", "display-message", "-p", SERVER_FORMAT],
-        {
-          encoding: "utf8",
-          timeout: 1_000,
-          killSignal: "SIGKILL",
-          maxBuffer: 8_192,
-          env: { TERM: "xterm-256color" },
-        },
-      )
-    ).stdout.trimEnd();
+  const read = (server: readonly string[], format: string) =>
+    boundedTmuxRead(authority.executablePath, [...server, "-N", "display-message", "-p", format], {
+      timeoutMs: 1_000,
+      maxBuffer: 8_192,
+      env: { TERM: "xterm-256color" },
+    });
+  const readServer = async (server: readonly string[]) =>
+    (await read(server, SERVER_FORMAT)).trimEnd();
   let baseline: ReturnType<typeof serverBaseline> = null;
   try {
     const raw = runPinned?.(["-N", "display-message", "-p", SERVER_FORMAT]) ?? "";
@@ -108,19 +100,9 @@ export function createTmuxAuthorityReplacementProbe(
         nextParent.ino !== parent.ino
       )
         return false;
-      const { stdout } = await execFileAsync(
-        authority.executablePath,
-        ["-S", next.path, "display-message", "-p", "#{pid}"],
-        {
-          encoding: "utf8",
-          timeout: 1_000,
-          killSignal: "SIGKILL",
-          maxBuffer: 1024,
-          env: { TERM: "xterm-256color" },
-        },
-      );
+      const answer = await read(["-S", next.path], "#{pid}");
       revalidateUnixSocketIdentity(next);
-      const nextPid = Number(stdout.trim());
+      const nextPid = Number(answer.trim());
       if (!Number.isSafeInteger(nextPid) || nextPid < 1) return false;
       // SIGUSR1 recreates the listening socket while tmux and all its panes
       // survive. Accept that same server, but never substitute a different

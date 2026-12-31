@@ -37,13 +37,14 @@ it("executes the pinned binary with its explicit private selector, not ambient t
 it("kills an isolated child that ignores TERM before settling cancellation", async () => {
   const root = mkdtempSync(join(tmpdir(), "bounded-fleet-read-"));
   const marker = join(root, "ready");
-  const script = join(root, "child.cjs");
+  const script = join(root, "tmux.cjs");
   writeFileSync(
     script,
-    `process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(process.argv[2], String(process.pid)); setInterval(() => {}, 1000);`,
+    `#!${process.execPath}\nprocess.on('SIGTERM', () => {}); require('node:fs').writeFileSync(${JSON.stringify(marker)}, String(process.pid)); setInterval(() => {}, 1000);`,
+    { mode: 0o755 },
   );
   const controller = new AbortController();
-  const read = boundedTmuxRead(process.execPath, [script, marker], {
+  const read = boundedTmuxRead(script, ["-L", "own", "-N", "list-sessions"], {
     env: process.env,
     signal: controller.signal,
     timeoutMs: 2000,
@@ -69,12 +70,19 @@ it("kills an isolated child that ignores TERM before settling cancellation", asy
   }
 });
 it("bounds subprocess deadlines without caller cancellation", async () => {
+  const root = mkdtempSync(join(tmpdir(), "bounded-fleet-read-"));
+  const script = join(root, "tmux");
+  writeFileSync(script, "#!/bin/sh\nexec sleep 20\n", { mode: 0o755 });
   const started = Date.now();
-  await expect(
-    boundedTmuxRead(process.execPath, ["-e", "setInterval(()=>{},1000)"], {
-      env: process.env,
-      timeoutMs: 20,
-    }),
-  ).rejects.toThrow();
-  expect(Date.now() - started).toBeLessThan(1500);
+  try {
+    await expect(
+      boundedTmuxRead(script, ["-L", "own", "-N", "list-sessions"], {
+        env: process.env,
+        timeoutMs: 20,
+      }),
+    ).rejects.toThrow("deadline exceeded");
+    expect(Date.now() - started).toBeLessThan(1500);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

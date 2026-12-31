@@ -7,15 +7,15 @@ import {
   type NativeTmuxServerIdentity,
 } from "../../lib/tmux-server-generation-runner.ts";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
-import { execFile } from "node:child_process";
 import type { createTmuxSocketFence } from "../../lib/tmux-socket-fence.ts";
+import { tmuxCallOf } from "../../lib/bounded-tmux-read.ts";
 import { isAbsolute } from "node:path";
 
 import {
   TerminalAttachmentSemanticTargetSchemaZ,
   TerminalAttachmentViewportSchemaZ,
 } from "@tmux-ide/contracts";
-import { runTmuxBinary, TmuxError } from "@tmux-ide/tmux-bridge";
+import { changeTmuxAsync, runTmuxBinary, TmuxError } from "@tmux-ide/tmux-bridge";
 import { z } from "zod";
 
 import type { WorkspaceRegistry } from "../../lib/workspace-registry.ts";
@@ -287,23 +287,13 @@ function defaultReadCommandExecutor(
   argv: readonly string[],
   options: Parameters<NativeTerminalInventoryReadCommandExecutor>[2],
 ): Promise<string | Buffer> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      executable,
-      [...argv],
-      {
-        cwd: options.cwd,
-        env: options.env,
-        encoding: "utf8",
-        maxBuffer: options.maxBuffer,
-        // On SIGTERM tmux ends with 0, and a time limit would look like an empty answer.
-        timeout: options.timeoutMs,
-        killSignal: "SIGKILL",
-        signal: options.signal,
-        windowsHide: true,
-      },
-      (error, stdout) => (error ? reject(error) : resolve(stdout)),
-    );
+  // Only reads come here, so never let one start a server.
+  const { select, args } = tmuxCallOf(argv);
+  return changeTmuxAsync({ executable, environment: options.env, select }, args, {
+    limitMs: options.timeoutMs,
+    maxOutput: options.maxBuffer,
+    signal: options.signal,
+    cwd: options.cwd,
   });
 }
 
@@ -438,7 +428,7 @@ function pinnedReadRunner(
         if (Buffer.byteLength(value, "utf8") > maxOutputBytes) return { status: "output-limit" };
         return { status: "ok", stdout: value };
       } catch (error) {
-        if ((error as { code?: unknown } | null)?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
+        if (error instanceof TmuxError && error.code === "TMUX_OUTPUT_TOO_LARGE")
           return { status: "output-limit" };
         const code = readErrorCode(error);
         if (code === "SESSION_NOT_FOUND") return { status: "not-found" };

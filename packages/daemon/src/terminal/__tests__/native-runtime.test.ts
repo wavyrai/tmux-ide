@@ -905,6 +905,42 @@ describe("async terminal inventory reads", () => {
     }
   }, 20_000);
 
+  it("reads through the program itself: its server, too much output, and an end on request", async () => {
+    const { registry, root } = createRegistry();
+    const program = join(root, "own-tmux");
+    const script = `#!/bin/sh
+case "$*" in
+  *list-panes*) echo "$*" ;;
+  *wait-for*) exec /bin/sleep 20 ;;
+  *) echo "can't find session: a" >&2; exit 1 ;;
+esac
+`;
+    writeFileSync(program, script, { mode: 0o755 });
+    const runtime = new WorkspaceTerminalInventoryRuntime({
+      registry,
+      tmuxAuthority: { ...authority(root), executablePath: program },
+      commandExecutor: syncStartup,
+    });
+    const read = (command: string, signal?: AbortSignal, limit?: number) =>
+      runtime.readRunner.run({ executable: "tmux", argv: [command, "a;"] }, signal, limit);
+    try {
+      await runtime.whenReady();
+      expect(await read("list-panes")).toEqual({
+        status: "ok",
+        stdout: expect.stringMatching(/^-[SL] \S+ -N -u list-panes a\\;\n$/u),
+      });
+      expect(await read("list-panes", undefined, 8)).toEqual({ status: "output-limit" });
+      expect(await read("has-session")).toEqual({ status: "not-found" });
+      const abort = new AbortController();
+      const begun = Date.now();
+      setTimeout(() => abort.abort(), 100);
+      expect(await read("wait-for", abort.signal)).toEqual({ status: "failed" });
+      expect(Date.now() - begun).toBeLessThan(2_000);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
   it("retries one transient pre-publication orphan enumeration and remains fail closed", async () => {
     const { registry, root } = createRegistry("workspace.alpha", "runtime:session");
     let enumerations = 0;

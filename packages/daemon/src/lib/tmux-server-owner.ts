@@ -10,7 +10,7 @@ import {
 } from "./native-split-capability.ts";
 import { executeCanonicalSplitMutation } from "./canonical-split-mutation.ts";
 import { createGuardedNativeSplitResize } from "./guarded-native-split-resize.ts";
-import { execFileSync } from "node:child_process";
+import { readTmuxVersion } from "@tmux-ide/tmux-bridge";
 import { requireSupportedTmuxVersion } from "./tmux-version.ts";
 import { PaneSourceDiscovery } from "./pane-source-discovery.ts";
 import { createBackgroundNativeCapture } from "./background-native-capture.ts";
@@ -247,7 +247,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
   const generation = z.uuid().parse(options.generation);
   const authority = options.tmuxAuthority;
   requireSupportedTmuxVersion(
-    execFileSync(authority.executablePath, ["-V"], { encoding: "utf8", timeout: 3000 }),
+    readTmuxVersion({ executable: authority.executablePath, environment: process.env }),
   );
   if (authority.socketSelector.kind !== "path") {
     throw new Error("A server owner requires a proven direct socket authority");

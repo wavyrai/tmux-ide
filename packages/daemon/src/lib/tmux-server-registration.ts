@@ -13,6 +13,7 @@ import {
 import { dirname, join } from "node:path";
 import { createConnection } from "node:net";
 import { z } from "zod";
+import { changeTmuxAsync, type TmuxError, type TmuxServer } from "@tmux-ide/tmux-bridge";
 import { tmuxServerProcesses } from "./tmux-server-process.ts";
 import { tmuxClientEnvironment } from "./tmux-client-execution.ts";
 import { createTmuxSocketFence } from "./tmux-socket-fence.ts";
@@ -223,22 +224,19 @@ export function createDiagnosedTmuxServerProbe(
       detail,
       durationMs: Math.round(performance.now() - started),
     });
-    const args = selector.kind === "path" ? ["-S", selector.path] : ["-L", selector.name];
-    const read = async (selection: readonly string[]) =>
-      (
-        await exec(
-          executablePath,
-          [...selection, "-N", "display-message", "-p", "#{socket_path}|#{pid}|#{start_time}"],
-          {
-            env,
-            encoding: "utf8",
-            // On SIGTERM tmux ends with 0, and a time limit would look like an empty answer.
-            timeout: TMUX_SERVER_PROBE_TIMEOUT_MS,
-            killSignal: "SIGKILL",
-            maxBuffer: 8192,
-          },
-        )
-      ).stdout.trimEnd();
+    const args: TmuxServer["select"] =
+      selector.kind === "path" ? ["-S", selector.path] : ["-L", selector.name];
+    const read = async (select: TmuxServer["select"]) => {
+      const query = ["display-message", "-p", "#{socket_path}|#{pid}|#{start_time}"];
+      const limits = { limitMs: TMUX_SERVER_PROBE_TIMEOUT_MS, maxOutput: 8_192 };
+      const server = { executable: executablePath, environment: env, select };
+      try {
+        return (await changeTmuxAsync(server, query, limits)).trimEnd();
+      } catch (error) {
+        // Node's own error, for classifyTmuxServerProbeError.
+        throw (error as TmuxError).cause ?? error;
+      }
+    };
     try {
       // A direct socket can be pinned before contacting tmux. Named servers
       // and aliases still need discovery followed by an explicit-path proof.

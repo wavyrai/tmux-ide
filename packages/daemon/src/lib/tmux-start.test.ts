@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -21,8 +22,11 @@ import {
   openTmux,
   openTmuxAside,
   readTmux,
+  readTmuxVersion,
+  readTmuxVersionAsync,
   runTmux,
   TmuxError,
+  tmuxProgramVersion,
   type TmuxServer,
 } from "@tmux-ide/tmux-bridge";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -989,6 +993,79 @@ describe("a call that doesn't hold up the process", () => {
   });
 });
 
+/** What is left of the system's reason. Linux gives a file that isn't a program to a shell, which fails. */
+const notAProgram = process.platform === "darwin" ? "the system could not start it (ENOEXEC)" : "";
+
+describe("the version of the program", () => {
+  const ways: [string, typeof readTmuxVersionAsync][] = [
+    ["", async (...given) => readTmuxVersion(...given)],
+    [", without holding up the process", readTmuxVersionAsync],
+  ];
+
+  it.each(ways)("is asked without a server%s", async (_, version) => {
+    expect(await version(standIn('echo "tmux 9.9 [$*] $OWN"'))).toBe("tmux 9.9 [-V]");
+    const environment = { ...process.env, OWN: "set" };
+    const { executable } = standIn('echo "tmux 9.9 [$*] $OWN"');
+    expect(await version({ executable, environment })).toBe("tmux 9.9 [-V] set");
+  });
+
+  it.each(ways)("ends at its limit, or says why there is none%s", async (_, version) => {
+    const deaf = standIn("trap '' TERM\nfor i in 1 2 3 4 5 6; do sleep 0.5; done");
+    const begun = Date.now();
+    await expect(version(deaf, { limitMs: 300 })).rejects.toMatchObject({
+      code: "TMUX_TIMEOUT",
+      message: `${deaf.executable} -V did not answer within 0.3 s`,
+    });
+    expect(Date.now() - begun).toBeLessThan(2_000);
+    await expect(version(says("wrong system"))).rejects.toMatchObject({
+      message: `${deaf.executable} -V failed: wrong system`,
+    });
+    const none = server(join(folder, "none"));
+    await expect(version(none)).rejects.toMatchObject({ code: "TMUX_NOT_FOUND" });
+    expect(tmuxProgramVersion(none)).toBeNull();
+  });
+
+  it.each(ways)("says which program the system can't start, and why%s", async (_, version) => {
+    const path = join(folder, "tmux");
+    const { executable } = standIn("exit 0");
+    writeFileSync(path, "\0not a program");
+    await expect(version(server(executable))).rejects.toMatchObject({
+      name: "TmuxError",
+      code: "TMUX_ERROR",
+      message: expect.stringContaining(`${path} -V failed: ${notAProgram}`),
+    });
+    chmodSync(path, 0o644);
+    await expect(version(server(executable))).rejects.toMatchObject({
+      message: `${path} -V failed: the system could not start it (EACCES)`,
+    });
+    chmodSync(path, 0o755);
+    writeFileSync(path, "#!/no/such/shell\n");
+    await expect(version(server(executable))).rejects.toMatchObject({
+      code: "TMUX_NOT_FOUND",
+      message: expect.stringContaining(`${path} was not found, or it is a script`),
+    });
+    await expect(version(standIn("kill -9 $$"))).rejects.toMatchObject({
+      message: `${path} -V failed: SIGKILL ended it`,
+    });
+  });
+
+  it("fails with a TmuxError in any call to a file that isn't a program", async () => {
+    const broken = standIn("exit 0");
+    writeFileSync(broken.executable, "\0not a program");
+    const message = expect.stringContaining(`tmux list-sessions failed: ${notAProgram}`);
+    const failure = { name: "TmuxError", code: "TMUX_ERROR", message };
+    await expect(changeTmuxAsync(broken, ["list-sessions"])).rejects.toMatchObject(failure);
+    expect(() => readTmux(broken, ["list-sessions"])).toThrow(expect.objectContaining(failure));
+  });
+
+  it.each(ways)("is asked once of a program that refuses that as well%s", async (_, version) => {
+    const calls = join(folder, "calls");
+    const refuses = standIn(`echo call >> '${calls}'\necho 'unknown option -- N' >&2; exit 1`);
+    await expect(version(refuses)).rejects.toMatchObject({ code: "TMUX_ERROR" });
+    expect(readFileSync(calls, "utf8")).toBe("call\n");
+  });
+});
+
 describe("a new session", () => {
   /** Runs `script` for new-session, `answer` for the question after it; both are noted. */
   function tmuxThat(script: string, answer = "exit 0") {
@@ -1178,6 +1255,21 @@ it("doesn't wait longer for a tmux that SIGTERM doesn't end, and takes it for a 
     const started = Date.now();
     expect(serverAnswers(socket, standIn("trap '' TERM; exec sleep 20").executable)).toBe(true);
     expect(Date.now() - started).toBeLessThan(15_000);
+  } finally {
+    listening.close();
+  }
+}, 30_000);
+
+it("takes a socket for a server's unless tmux and the system agree that nobody has it", async () => {
+  const socket = join(folder, "s");
+  const says = (words: string) => standIn(`cat >&2 <<'END'\n${words}\nEND\nexit 1`).executable;
+  const refused = `no server running on ${socket}`;
+  expect(serverAnswers(socket, says(refused))).toBe(false);
+  const listening = createServer().listen(socket);
+  await new Promise((resolve) => listening.once("listening", resolve));
+  try {
+    // On Linux a full queue makes tmux wait, so there a refusal is certain.
+    expect(serverAnswers(socket, says(refused))).toBe(process.platform === "darwin");
   } finally {
     listening.close();
   }

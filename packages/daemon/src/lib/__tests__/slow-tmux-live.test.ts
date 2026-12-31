@@ -20,6 +20,7 @@ import WebSocket from "ws";
 import { createTmuxProcessCounter } from "../../../test-support/tmux-process-counter.ts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+import { endTestServer, testServer, type TestServer } from "../../../test-support/end-server.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 
@@ -33,6 +34,7 @@ describe
     const waiting: Socket[] = [];
     let handle: EmbeddedDaemonHandle | null = null;
     let serverPid = 0;
+    const servers: TestServer[] = [];
     const tmuxProcesses = createTmuxProcessCounter(
       root,
       process.env.TMUX_IDE_TMUX_BIN ?? executable,
@@ -136,6 +138,7 @@ describe
       tmux("new-session", "-d", "-s", "work", "-c", root, "exec sleep 300");
       tmux("set-option", "-p", "-t", "=work:", "@tmux_ide_pane_id", "pane.one");
       serverPid = Number(tmux("display-message", "-p", "#{pid}"));
+      servers.push(testServer(serverPid));
       handle = await startEmbeddedDaemon({
         sessionName: "work",
         localBypassToken: ownerToken,
@@ -147,6 +150,8 @@ describe
       if (serverPid) process.kill(serverPid, "SIGCONT");
       for (const client of waiting) client.destroy();
       await handle?.stop({ gracefulMs: 100 }).catch(() => undefined);
+      for (const server of servers) await endTestServer(server);
+      // One that came in its place.
       spawnSync(executable, ["-S", socket, "kill-server"], { stdio: "ignore" });
       _setDefaultWorkspaceRegistryForTests(null);
       for (const [key, value] of saved) {
@@ -352,6 +357,7 @@ describe
       await handle!.stop({ gracefulMs: 100 });
       handle = await startEmbeddedDaemon({ localBypassToken: ownerToken, silent: true });
       serverPid = Number(tmux("display-message", "-p", "#{pid}"));
+      servers.push(testServer(serverPid));
       process.kill(serverPid, "SIGSTOP");
       try {
         await fill();

@@ -43,3 +43,9 @@ it("too much output, a missing session and no tmux are errors of their own", asy
   rmSync(join(folder, "tmux"));
   expect(await codeOf(() => readTmux(tmux, ["list-keys"]))).toBe("TMUX_NOT_FOUND");
 });
+
+it("a file that isn't a program fails with an error of ours", async () => {
+  writeFileSync(join(folder, "tmux"), "\0not a program", { mode: 0o755 });
+  expect(await codeOf(() => readTmux(tmux, ["list-keys"]))).toBe("TMUX_ERROR");
+  expect(await codeOf(() => changeTmuxAsync(tmux, ["set"]))).toBe("TMUX_ERROR");
+});

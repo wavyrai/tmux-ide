@@ -202,10 +202,7 @@ export function parseDaemonMonitorPanes(raw: string): DaemonMonitorPane[] {
   });
 }
 
-export function execTmuxAsync(args: readonly string[], signal?: AbortSignal): Promise<string> {
-  return execMonitorCommandAsync("tmux", args, signal);
-}
-
+/** lsof or ps, never tmux. */
 function execMonitorCommandAsync(
   executable: string,
   args: readonly string[],

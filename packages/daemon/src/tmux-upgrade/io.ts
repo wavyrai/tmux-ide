@@ -23,6 +23,7 @@ import { createInterface } from "node:readline/promises";
 import {
   askTmux,
   changeTmux,
+  readTmuxVersion,
   TmuxError,
   type TmuxAnswer,
   type TmuxServer,
@@ -483,13 +484,8 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
         );
       }
       if (!executable) return null;
-      const version = execFileSync(executable, ["-V"], {
-        encoding: "utf8",
-        timeout: 3000,
-        env: withBundledTmuxResources(executable, process.env),
-      })
-        .trim()
-        .replace(/^tmux\s+/u, "");
+      const environment = withBundledTmuxResources(executable, process.env);
+      const version = readTmuxVersion({ executable, environment }).replace(/^tmux\s+/u, "");
       return { executable, version };
     },
     configuredBinary: () => process.env.TMUX_IDE_TMUX_BIN || undefined,

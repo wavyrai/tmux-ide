@@ -10,6 +10,7 @@ import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { endTestServer, testServer, type TestServer } from "../../test-support/end-server.ts";
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 const program = (name: string) =>
@@ -35,6 +36,7 @@ describe.skipIf(!hasTmux)("a synchronous tmux call with a time limit", () => {
 
   let root = "";
   let pid = 0;
+  let server: TestServer | null = null;
   let socket = "";
   let env: Record<string, string> = {};
   const waiting: Socket[] = [];
@@ -61,13 +63,13 @@ describe.skipIf(!hasTmux)("a synchronous tmux call with a time limit", () => {
       Number(tmux("display-message", "-p", "#{pid}")),
       tmux("display-message", "-p", "#{socket_path}"),
     ];
+    server = testServer(pid);
   });
-  afterEach(() => {
+  afterEach(async () => {
     for (const connection of waiting.splice(0)) connection.destroy();
-    if (pid) process.kill(pid, "SIGCONT");
-    pid = 0;
-    spawnSync("tmux", ["kill-server"], { env, stdio: "ignore" });
-    rmSync(root, { recursive: true, force: true });
+    if (server) await endTestServer(server);
+    server = null;
+    rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   });
 
   /** All of them at once, each in its own process. */

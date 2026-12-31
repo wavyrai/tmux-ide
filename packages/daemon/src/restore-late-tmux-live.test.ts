@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HOLD_SESSION } from "./restore-server.ts";
+import { endTestServer, testServer, type TestServer } from "../test-support/end-server.ts";
 
 const CLI = fileURLToPath(new URL("../../../bin/cli.js", import.meta.url));
 const REAL = execFileSync("/bin/sh", ["-c", "command -v tmux"], { encoding: "utf8" }).trim();
@@ -24,6 +25,12 @@ const REAL = execFileSync("/bin/sh", ["-c", "command -v tmux"], { encoding: "utf
 let root = "";
 let socket = "";
 let pids: number[] = [];
+let servers: TestServer[] = [];
+/** Remembers a server that the end of the test has to end. */
+function watch(server: number) {
+  pids.push(server);
+  servers.push(testServer(server));
+}
 
 const tmux = (...args: string[]) =>
   execFileSync("tmux", ["-S", socket, "-f", "/dev/null", ...args], {
@@ -90,6 +97,7 @@ beforeEach(() => {
   root = realpathSync(mkdtempSync("/tmp/tmux-restore-late-"));
   socket = join(root, `s${root.slice(-6)}`);
   pids = [];
+  servers = [];
   for (const name of ["home", "state"]) mkdirSync(join(root, name));
   const pane = (index: number) => ({
     ...{ index, cwd: root, command: null, title: "" },
@@ -110,17 +118,11 @@ beforeEach(() => {
   const snapshot = { version: 1, savedAt: new Date(Date.now() + 5_000).toISOString(), sessions };
   writeFileSync(join(root, "snapshot.json"), JSON.stringify(snapshot));
   tmux("new-session", "-d", "-s", "work", "-n", "code", "cat");
-  pids.push(pid());
+  watch(pid());
 });
 
-afterEach(() => {
-  for (const server of pids)
-    try {
-      process.kill(server, "SIGCONT");
-      process.kill(server, "SIGKILL");
-    } catch {
-      // The test ended it.
-    }
+afterEach(async () => {
+  for (const server of servers) await endTestServer(server);
   spawnSync("tmux", ["-S", socket, "kill-server"], { timeout: 30_000 });
   rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
@@ -386,7 +388,7 @@ it("starts one server, also when it stops before its hidden session ends", async
   const client = stopsBefore(`kill-session -t =${HOLD_SESSION}`, true);
   const args = ["--socket-path", socket];
   const first = restore(client, args);
-  pids.push(Number(execFileSync("/bin/cat", [join(root, "stopped")], { encoding: "utf8" })));
+  watch(Number(execFileSync("/bin/cat", [join(root, "stopped")], { encoding: "utf8" })));
   expectStopped(first, "kill-session");
   process.kill(pids[1]!, "SIGCONT");
   await vi.waitFor(() => expect(shape()).toEqual(REBUILT), { timeout: 20_000 });
@@ -405,7 +407,7 @@ it("doesn't start the server again and again when the config ends it halfway", (
     `run-shell "echo start >> '${starts}'"\nset-hook -g window-linked 'if-shell -F "#{==:#{session_name},work}" kill-server'\n`,
   );
   const { status, output } = restore(REAL, ["--socket-path", socket]);
-  pids.push(pid());
+  watch(pid());
   expect([status, output]).toEqual([0, expect.stringContaining("Your tmux config is not loaded")]);
   expect(shape()).toEqual(REBUILT);
   // Once to restore, and once to see what is wrong with the config.
