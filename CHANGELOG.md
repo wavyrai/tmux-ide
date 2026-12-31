@@ -8,6 +8,7 @@ App and CLI:
 
 - The background service recognizes your tmux server when the path of its socket has an accent, such as `/tmp/wörk/tmux.sock`, and the service runs without a UTF-8 locale. Until now it called that server offline. It also notices when such a server is replaced; that failed in every locale.
 - When tmux doesn't say its version, `tmux-ide doctor` names the program and gives the reason in plain words, not `spawnSync … ETIMEDOUT` (#1198). A tmux that doesn't react to the request to stop no longer holds up doctor, the start of the background service or `servers upgrade` at that question.
+- On macOS, a command takes the tmux on your PATH also while the server is too busy to answer (#1198). It took that server for a dead one, and used the tmux that comes with tmux-ide.
 
 ## 2.9.39
 

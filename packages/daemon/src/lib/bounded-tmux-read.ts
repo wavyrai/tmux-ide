@@ -48,6 +48,8 @@ export async function boundedTmuxRead(
     input?: string;
   },
 ): Promise<string> {
+  // Not TmuxReadStopped: here it is certain that tmux did nothing.
+  if (options.signal?.aborted) throw new Error("Tmux read cancelled");
   const { select, args, mayStartServer } = tmuxCallOf(line);
   const environment = withBundledTmuxResources(executable, options.env);
   try {

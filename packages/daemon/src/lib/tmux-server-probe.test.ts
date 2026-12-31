@@ -9,9 +9,18 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./tmux-server-process.ts", () => ({ tmuxServerProcesses: { remember: mocks.remember } }));
 vi.mock("node:child_process", async (original) => ({
   ...(await original<typeof import("node:child_process")>()),
-  execFile: Object.assign(() => {}, {
-    [Symbol.for("nodejs.util.promisify.custom")]: mocks.execute,
-  }),
+  execFile: (
+    file: string,
+    args: string[],
+    options: object,
+    done: (error: unknown, stdout: string, stderr: string) => void,
+  ) => {
+    mocks.execute(file, args, options).then(
+      ({ stdout }: { stdout: string }) => done(null, stdout, ""),
+      (error: { stderr?: string }) => done(error, "", error.stderr ?? ""),
+    );
+    return {};
+  },
 }));
 vi.mock("./unix-socket-authority.ts", () => ({
   captureUnixSocketIdentity: mocks.capture,

@@ -66,9 +66,11 @@ describe("bounded tmux read", () => {
   it("doesn't start a client after it was cancelled", async () => {
     const marker = join(folder, "ran");
     const signal = AbortSignal.abort();
-    await expect(
-      boundedTmuxRead(standIn(`touch '${marker}'`), line, { env, signal }),
-    ).rejects.toBeInstanceOf(TmuxReadStopped);
+    const read = boundedTmuxRead(standIn(`touch '${marker}'`), line, { env, signal });
+    const failure = await read.catch((error: unknown) => error);
+    // "Stopped" means that nobody knows whether tmux did it. Here it surely didn't.
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(TmuxReadStopped);
     expect(existsSync(marker)).toBe(false);
   });
 
@@ -81,7 +83,7 @@ describe("bounded tmux read", () => {
         env,
         timeoutMs: 100,
       }),
-    ).rejects.toThrow("deadline exceeded");
+    ).rejects.toBeInstanceOf(TmuxReadStopped);
     expect(performance.now() - started).toBeLessThan(2_000);
   }, 10_000);
 
@@ -94,7 +96,7 @@ describe("bounded tmux read", () => {
     });
     setTimeout(() => abort.abort(), 50);
     const started = performance.now();
-    await expect(reading).rejects.toThrow();
+    await expect(reading).rejects.toBeInstanceOf(TmuxReadStopped);
     expect(performance.now() - started).toBeLessThan(3_000);
   }, 10_000);
 });

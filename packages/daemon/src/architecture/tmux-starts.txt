@@ -1,8 +1,5 @@
 packages/daemon/src/lib/native-journal-control-connection.ts: #open, spawn this.#authority.executablePath
-packages/daemon/src/lib/tmux-authority-replacement.ts: createTmuxAuthorityReplacementProbe, execFileAsync authority.executablePath
-packages/daemon/src/lib/tmux-authority-replacement.ts: readServer, execFileAsync authority.executablePath
 packages/daemon/src/lib/tmux-external-interaction-observer.ts: waitForBlockingTmuxClient, execFile executable
-packages/daemon/src/lib/tmux-server-registration.ts: read, exec executablePath
 packages/daemon/src/lib/tmux-socket-fence.ts: resolve, execFileSync executable
 packages/daemon/src/terminal/NodePtyAdapter.ts: constructor, hands on pty.spawn
 packages/daemon/src/terminal/attachments/pty-tmux-attachment-launcher.ts: productionProofRunner, execFileSync executable

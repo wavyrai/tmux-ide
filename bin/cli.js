@@ -23939,6 +23939,7 @@ function tmuxCallOf(line) {
   };
 }
 async function boundedTmuxRead(executable, line, options) {
+  if (options.signal?.aborted) throw new Error("Tmux read cancelled");
   const { select, args, mayStartServer } = tmuxCallOf(line);
   const environment = withBundledTmuxResources(executable, options.env);
   try {
@@ -49169,25 +49170,16 @@ function createDiagnosedTmuxServerProbe(executable) {
       durationMs: Math.round(performance.now() - started3)
     });
     const args = selector.kind === "path" ? ["-S", selector.path] : ["-L", selector.name];
-    const read2 = async (selection) => (await exec2(
-      executablePath,
-      [
-        ...selection,
-        "-N",
-        "-u",
-        "display-message",
-        "-p",
-        "#{socket_path}|#{pid}|#{start_time}"
-      ],
-      {
-        env,
-        encoding: "utf8",
-        // On SIGTERM tmux ends with 0, and a time limit would look like an empty answer.
-        timeout: TMUX_SERVER_PROBE_TIMEOUT_MS,
-        killSignal: "SIGKILL",
-        maxBuffer: 8192
+    const read2 = async (select) => {
+      const query = ["display-message", "-p", "#{socket_path}|#{pid}|#{start_time}"];
+      const limits = { limitMs: TMUX_SERVER_PROBE_TIMEOUT_MS, maxOutput: 8192 };
+      const server = { executable: executablePath, environment: env, select };
+      try {
+        return (await changeTmuxAsync(server, query, limits)).trimEnd();
+      } catch (error) {
+        throw error.cause ?? error;
       }
-    )).stdout.trimEnd();
+    };
     try {
       let pinned2 = null;
       if (selector.kind === "path") {
@@ -49236,6 +49228,7 @@ var exec2, FileSchema2, TMUX_SERVER_PROBE_TIMEOUT_MS, SERVER_START_TOLERANCE_SEC
 var init_tmux_server_registration = __esm({
   "packages/daemon/src/lib/tmux-server-registration.ts"() {
     "use strict";
+    init_src();
     init_tmux_server_process();
     init_tmux_client_execution();
     init_tmux_socket_fence();
@@ -92908,10 +92901,8 @@ var init_runtime_trace_writer = __esm({
 });
 
 // packages/daemon/src/lib/tmux-authority-replacement.ts
-import { execFile as execFile14 } from "node:child_process";
 import { lstatSync as lstatSync17 } from "node:fs";
 import { dirname as dirname41 } from "node:path";
-import { promisify as promisify4 } from "node:util";
 function serverBaseline(raw) {
   const match = /^(.+)\|([1-9][0-9]*)\|([1-9][0-9]*)$/su.exec(raw.trim());
   if (!match) return null;
@@ -92931,18 +92922,12 @@ function createTmuxAuthorityReplacementProbe(authority2, runPinned) {
     TERM: "xterm-256color"
   });
   const selector = authority2.socketSelector.kind === "path" ? ["-S", authority2.socketSelector.path] : ["-L", authority2.socketSelector.name];
-  const readServer = async (args) => (await execFileAsync(
-    authority2.executablePath,
-    // `-u`: this environment has no locale, and the path can have an accent.
-    [...args, "-N", "-u", "display-message", "-p", SERVER_FORMAT],
-    {
-      encoding: "utf8",
-      timeout: 1e3,
-      killSignal: "SIGKILL",
-      maxBuffer: 8192,
-      env: { TERM: "xterm-256color" }
-    }
-  )).stdout.trimEnd();
+  const read2 = (server, format) => boundedTmuxRead(authority2.executablePath, [...server, "-N", "display-message", "-p", format], {
+    timeoutMs: 1e3,
+    maxBuffer: 8192,
+    env: { TERM: "xterm-256color" }
+  });
+  const readServer = async (server) => (await read2(server, SERVER_FORMAT)).trimEnd();
   let baseline = null;
   try {
     const raw = runPinned?.(["-N", "display-message", "-p", SERVER_FORMAT]) ?? "";
@@ -92987,19 +92972,9 @@ function createTmuxAuthorityReplacementProbe(authority2, runPinned) {
       const nextParent = lstatSync17(dirname41(next.path));
       if (nextStat.uid !== initial.uid || nextParent.dev !== parent.dev || nextParent.ino !== parent.ino)
         return false;
-      const { stdout } = await execFileAsync(
-        authority2.executablePath,
-        ["-S", next.path, "display-message", "-p", "#{pid}"],
-        {
-          encoding: "utf8",
-          timeout: 1e3,
-          killSignal: "SIGKILL",
-          maxBuffer: 1024,
-          env: { TERM: "xterm-256color" }
-        }
-      );
+      const answer = await read2(["-S", next.path], "#{pid}");
       revalidateUnixSocketIdentity(next);
-      const nextPid = Number(stdout.trim());
+      const nextPid = Number(answer.trim());
       if (!Number.isSafeInteger(nextPid) || nextPid < 1) return false;
       if (nextPid === originalPid) return originalAlive;
       return !originalAlive || await tmuxServerProcessReplaced({ pid: String(originalPid), startTime });
@@ -93008,14 +92983,14 @@ function createTmuxAuthorityReplacementProbe(authority2, runPinned) {
     }
   };
 }
-var execFileAsync, SERVER_FORMAT;
+var SERVER_FORMAT;
 var init_tmux_authority_replacement = __esm({
   "packages/daemon/src/lib/tmux-authority-replacement.ts"() {
     "use strict";
     init_unix_socket_authority();
+    init_bounded_tmux_read();
     init_tmux_socket_fence();
     init_tmux_server_registration();
-    execFileAsync = promisify4(execFile14);
     SERVER_FORMAT = "#{socket_path}|#{pid}|#{start_time}";
   }
 });
@@ -102198,7 +102173,7 @@ ${signedOut}` : `Agent error: ${message2}`
 });
 
 // packages/daemon/src/chat/claude-agent-command.ts
-import { execFile as execFile15, spawn as spawn11 } from "node:child_process";
+import { execFile as execFile14, spawn as spawn11 } from "node:child_process";
 import {
   existsSync as existsSync31,
   mkdirSync as mkdirSync31,
@@ -102309,7 +102284,7 @@ function claudeCandidates(env) {
 }
 function runVersion(path, env, timeoutMs) {
   return new Promise((settle) => {
-    execFile15(path, ["--version"], { env, timeout: timeoutMs }, (error, stdout) => {
+    execFile14(path, ["--version"], { env, timeout: timeoutMs }, (error, stdout) => {
       settle(error && stdout === "" ? null : stdout);
     });
   });
@@ -104212,10 +104187,10 @@ var init_chat_viewer_socket = __esm({
 });
 
 // packages/daemon/src/chat/chat-runtime.ts
-import { execFile as execFile16, execFileSync as execFileSync18 } from "node:child_process";
+import { execFile as execFile15, execFileSync as execFileSync18 } from "node:child_process";
 import { homedir as homedir6 } from "node:os";
 import { basename as basename22, isAbsolute as isAbsolute31 } from "node:path";
-import { promisify as promisify5 } from "node:util";
+import { promisify as promisify4 } from "node:util";
 function runOn(slot2) {
   return (args) => {
     if (slot2.current === null) throw new Error("no tmux server is running yet");
@@ -104266,7 +104241,7 @@ function tmuxAsync(server, args, signal) {
 }
 async function psAsync(args) {
   try {
-    const { stdout } = await execFileAsync2("ps", [...args], { encoding: "utf8", timeout: 2e3 });
+    const { stdout } = await execFileAsync("ps", [...args], { encoding: "utf8", timeout: 2e3 });
     return stdout;
   } catch {
     return null;
@@ -104370,7 +104345,7 @@ async function startChatRuntime(options) {
     return null;
   }
 }
-var SEMANTIC_PANE_OPTION5, COMMON_SHELLS, SEMANTIC_PANE_ID, PaneBindings, RELEASE_LIMIT_MS, PaneStamps, NO_SERVER, REMEMBERED_OPERATIONS, ChatRuntime, execFileAsync2, SHELL_START_MS, PANE_ENV_KEYS;
+var SEMANTIC_PANE_OPTION5, COMMON_SHELLS, SEMANTIC_PANE_ID, PaneBindings, RELEASE_LIMIT_MS, PaneStamps, NO_SERVER, REMEMBERED_OPERATIONS, ChatRuntime, execFileAsync, SHELL_START_MS, PANE_ENV_KEYS;
 var init_chat_runtime = __esm({
   "packages/daemon/src/chat/chat-runtime.ts"() {
     "use strict";
@@ -104905,7 +104880,7 @@ var init_chat_runtime = __esm({
         await released;
       }
     };
-    execFileAsync2 = promisify5(execFile16);
+    execFileAsync = promisify4(execFile15);
     SHELL_START_MS = 3e3;
     PANE_ENV_KEYS = [
       "PATH",
@@ -120136,7 +120111,7 @@ var init_attach = __esm({
 });
 
 // packages/daemon/src/lib/daemon-service-manager.ts
-import { execFile as execFile17 } from "node:child_process";
+import { execFile as execFile16 } from "node:child_process";
 function createDaemonServiceManager(plan, run2 = runCommand2) {
   const launchd = plan.manager === "launchd";
   const file = launchd ? "/bin/launchctl" : "systemctl";
@@ -120233,7 +120208,7 @@ var init_daemon_service_manager = __esm({
   "packages/daemon/src/lib/daemon-service-manager.ts"() {
     "use strict";
     runCommand2 = (file, args) => new Promise((resolve48) => {
-      execFile17(
+      execFile16(
         file,
         [...args],
         {
