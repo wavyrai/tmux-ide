@@ -78,6 +78,7 @@ describe("a call of the one entry", () => {
       "-S",
       "/tmp/private/one.sock",
       "-N",
+      "-u",
       "new-window",
       "-n",
       "a\\;",
@@ -87,18 +88,19 @@ describe("a call of the one entry", () => {
 
   it("lets tmux start a server only when its caller says so", () => {
     const calls = join(folder, "calls");
-    const tmux = standIn(`echo "$3 $4" >> '${calls}'`);
+    const tmux = standIn(`echo "$3 $4 $5" >> '${calls}'`);
     readTmux(tmux, ["list-keys"]);
     askTmux(tmux, ["has-session"]);
     openTmux(tmux, ["attach-session"], { terminal: true });
     changeTmux(tmux, ["new-session"]);
     changeTmux(tmux, ["new-session", "-d"], { mayStartServer: true });
-    expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual([
-      "-N list-keys",
-      "-N has-session",
+    expect(readFileSync(calls, "utf8").trim().split(/ *\n/u)).toEqual([
+      "-N -u list-keys",
+      "-N -u has-session",
+      // What draws on a terminal leaves UTF-8 to the locale.
       "-N attach-session",
-      "-N new-session",
-      "new-session -d",
+      "-N -u new-session",
+      "-u new-session -d",
     ]);
   });
 
@@ -952,7 +954,7 @@ describe("a new session", () => {
     const calls = join(folder, "calls");
     writeFileSync(calls, "");
     const tmux = standIn(
-      `echo "$2 $3 $4" >> '${calls}'\ncase "$*" in *new-session*) ${script};; *) ${answer};; esac`,
+      `echo "$2 $3 $4 $5" >> '${calls}'\ncase "$*" in *new-session*) ${script};; *) ${answer};; esac`,
     );
     return { tmux, calls: () => readFileSync(calls, "utf8").trim().split("\n") };
   }
@@ -968,23 +970,23 @@ describe("a new session", () => {
   it.each(both)("takes one call on a server that runs%s", async (_, create) => {
     const { tmux, calls } = tmuxThat("echo %1");
     expect(await create(tmux)).toBe("%1\n");
-    expect(calls()).toEqual([AROUND + "-N new-session"]);
+    expect(calls()).toEqual([AROUND + "-N -u new-session"]);
   });
 
   it.each(both)("starts a server only after tmux said that there is none%s", async (_, create) => {
     const { tmux, calls } = tmuxThat(`[ "$3" = -N ] || { echo %1; exit; }; ${GONE}`, GONE);
     expect(await create(tmux)).toBe("%1\n");
     expect(calls()).toEqual([
-      AROUND + "-N new-session",
-      AROUND + "-N list-sessions",
-      "start new-session -d",
+      AROUND + "-N -u new-session",
+      AROUND + "-N -u list-sessions",
+      "start -u new-session -d",
     ]);
   });
 
   it.each(both)("starts none when tmux only didn't answer%s", async (_, create) => {
     const { tmux, calls } = tmuxThat(GONE, "echo 'server exited unexpectedly' >&2; exit 1");
     await expect((async () => create(tmux))()).rejects.toThrow("server exited unexpectedly");
-    expect(calls()).toEqual([AROUND + "-N new-session", AROUND + "-N list-sessions"]);
+    expect(calls()).toEqual([AROUND + "-N -u new-session", AROUND + "-N -u list-sessions"]);
   });
 
   it.each(both)(
@@ -995,7 +997,9 @@ describe("a new session", () => {
       );
       expect(await create(tmux)).toBe("%1\n");
       expect(calls()).toEqual(
-        ["-N new-session", "-N list-sessions", "-N new-session"].map((call) => AROUND + call),
+        ["-N -u new-session", "-N -u list-sessions", "-N -u new-session"].map(
+          (call) => AROUND + call,
+        ),
       );
     },
   );
@@ -1003,7 +1007,7 @@ describe("a new session", () => {
   it.each(both)("isn't tried again after another failure%s", async (_, create) => {
     const { tmux, calls } = tmuxThat("echo 'duplicate session: a' >&2; exit 1");
     await expect((async () => create(tmux))()).rejects.toThrow("duplicate session: a");
-    expect(calls()).toEqual([AROUND + "-N new-session"]);
+    expect(calls()).toEqual([AROUND + "-N -u new-session"]);
   });
 });
 
@@ -1017,7 +1021,7 @@ describe("a session of a command", () => {
     vi.stubEnv("NO_COLOR", "1");
     const calls = join(folder, "calls");
     standIn(`echo "$COLORTERM/$NO_COLOR $*" >> '${calls}'\necho ' %0 '`);
-    const prefix = `truecolor/ -S ${folder}/s.sock -N `;
+    const prefix = `truecolor/ -S ${folder}/s.sock -N -u `;
     return () =>
       readFileSync(calls, "utf8")
         .trim()
@@ -1050,15 +1054,15 @@ describe("a session of a command", () => {
     // It answers from the start on, which is the only call without -N.
     writeFileSync(
       ours,
-      `#!/bin/sh\ncase "$3" in new-session) : > '${folder}/up';; esac\n[ -e '${folder}/up' ] || { ${gone}; }\n${log}\necho %0\n`,
+      `#!/bin/sh\ncase "$4" in new-session) : > '${folder}/up';; esac\n[ -e '${folder}/up' ] || { ${gone}; }\n${log}\necho %0\n`,
       { mode: 0o755 },
     );
     bundled.mockReturnValue(ours);
     expect(createDetachedSession("proj", "/work")).toBe("%0");
     const at = `other: ours truecolor/ -L default`;
-    expect(calls().map((line) => line.split(" ").slice(0, 7).join(" "))).toEqual([
-      `${at} new-session -d`,
-      ...Array.from({ length: 3 }, () => `${at} -N set-environment`),
+    expect(calls().map((line) => line.split(" ").slice(0, 8).join(" "))).toEqual([
+      `${at} -u new-session -d`,
+      ...Array.from({ length: 3 }, () => `${at} -N -u set-environment`),
     ]);
   });
 
@@ -1094,7 +1098,8 @@ describe("a session of a command", () => {
   it("is attached by its exact name", () => {
     const calls = around();
     attachSession("proj");
-    expect(calls()).toEqual(["attach -t =proj:"]);
+    // It draws on this terminal, so without -u.
+    expect(calls()).toEqual([`other: truecolor/ -S ${folder}/s.sock -N attach -t =proj:`]);
   });
 });
 
@@ -1116,7 +1121,7 @@ it("shows every call with --verbose", () => {
   vi.stubGlobal("__tmuxIdeVerbose", true);
   try {
     readTmux(standIn("exit 0"), ["list-sessions"]);
-    expect(print).toHaveBeenCalledWith("  [tmux] -S /tmp/private/one.sock -N list-sessions");
+    expect(print).toHaveBeenCalledWith("  [tmux] -S /tmp/private/one.sock -N -u list-sessions");
   } finally {
     vi.unstubAllGlobals();
     print.mockRestore();

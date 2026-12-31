@@ -28,9 +28,8 @@ export function onTmuxHere<T>(run: (server: TmuxServer) => T): T {
   return own ? run(own) : onSurroundingTmux(run);
 }
 
-/** `-u`: without it tmux prints a tab as "_" when the locale isn't UTF-8. */
 export const readTmuxHere = (args: readonly string[], limitMs?: number): string =>
-  onTmuxHere((server) => readTmux(server, ["-u", ...args], { limitMs }));
+  onTmuxHere((server) => readTmux(server, args, { limitMs }));
 
 export const changeTmuxHere = (args: readonly string[]): string =>
   onTmuxHere((server) => changeTmux(server, args));
@@ -47,7 +46,7 @@ export function listTmuxHere(
   { anyTmux = false }: { readonly anyTmux?: boolean } = {},
 ): string {
   const read = (server: TmuxServer, beforeNoStart = false): string => {
-    const now = askTmux(server, ["-u", ...args], undefined, { beforeNoStart });
+    const now = askTmux(server, args, undefined, { beforeNoStart });
     if (now.answer === "unknown") throw now.error;
     return now.answer === "output" ? now.output : "";
   };

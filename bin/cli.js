@@ -591,8 +591,8 @@ function tooOldMessage(server) {
     "Upgrade it, or set TMUX_IDE_TMUX_BIN to the full path of a newer tmux. Then run this command again."
   ].join("\n");
 }
-function commandLine(server, args, mayStartServer = false) {
-  const line = [...server.select, ...mayStartServer ? [] : ["-N"], ...tmuxArguments(args)];
+function commandLine(server, args, own2) {
+  const line = [...server.select, ...own2, ...tmuxArguments(args)];
   logTmuxCommand(line);
   return line;
 }
@@ -616,7 +616,7 @@ function startError(server, args, limitMs, error) {
   return new TmuxError(`${name} failed: ${said}`, classifyTmuxError(error).code, { cause: error });
 }
 function run(server, args, limitMs, mayStartServer = false) {
-  const line = commandLine(server, args, mayStartServer);
+  const line = commandLine(server, args, readable(mayStartServer));
   try {
     return execFileSync3(server.executable, line, {
       ...callOptions(server, limitMs),
@@ -651,7 +651,7 @@ function changeTmuxAsync(server, args, {
   mayStartServer = false,
   limitMs = mayStartServer ? START_LIMIT_MS : CHANGE_LIMIT_MS
 } = {}) {
-  const line = commandLine(server, args, mayStartServer);
+  const line = commandLine(server, args, readable(mayStartServer));
   return new Promise((resolve48, reject) => {
     execFile3(server.executable, line, callOptions(server, limitMs), (error, stdout, stderr) => {
       if (error) reject(startError(server, args, limitMs, Object.assign(error, { stderr })));
@@ -671,7 +671,7 @@ function openTmux(server, args, {
   terminal = false,
   probe = systemRefusalProbe
 } = {}) {
-  const line = commandLine(server, args);
+  const line = commandLine(server, args, ["-N"]);
   const options = {
     env: server.environment,
     // tmux draws on the first two only. What it says on the third goes into the error.
@@ -741,7 +741,7 @@ function* ask(server, args, options, probe, run2, withoutN = false) {
     return { answer: "unknown", error: failure4 };
   }
 }
-var READ_LIMIT_MS, CHANGE_LIMIT_MS, START_LIMIT_MS, MAX_OUTPUT, NO_SUCH_OPTION, commandName, callOptions, NO_SOCKET, REFUSED, saidBy, refusedSocket, RETRIES, RETRY_PAUSE_MS;
+var READ_LIMIT_MS, CHANGE_LIMIT_MS, START_LIMIT_MS, MAX_OUTPUT, NO_SUCH_OPTION, commandName, readable, callOptions, NO_SOCKET, REFUSED, saidBy, refusedSocket, RETRIES, RETRY_PAUSE_MS;
 var init_start = __esm({
   "packages/tmux-bridge/src/start.ts"() {
     "use strict";
@@ -756,6 +756,7 @@ var init_start = __esm({
     MAX_OUTPUT = 1024 * 1024;
     NO_SUCH_OPTION = /option -- '?N\b/u;
     commandName = (args) => `tmux ${args.find((arg) => !arg.startsWith("-")) ?? ""}`.trim();
+    readable = (mayStartServer) => mayStartServer ? ["-u"] : ["-N", "-u"];
     callOptions = (server, limitMs) => ({
       env: server.environment,
       encoding: "utf8",
@@ -13039,7 +13040,7 @@ var init_visual_theme_presets = __esm({
           alpha: 255
         });
         const background = color3(p.bg);
-        const readable = (hex, surface) => {
+        const readable2 = (hex, surface) => {
           const candidate = color3(hex);
           const backdrop = color3(surface);
           const target2 = readableForeground(backdrop, color3("#000000"), color3("#ffffff"));
@@ -13072,7 +13073,7 @@ var init_visual_theme_presets = __esm({
               bright: color3(p.textBright),
               // A preset may name its own link and info hues (ANSI blue and cyan);
               // otherwise both follow the focused border.
-              link: readable("link" in p ? p.link : p.borderFocused, p.panel)
+              link: readable2("link" in p ? p.link : p.borderFocused, p.panel)
             },
             borders: {
               default: color3(p.border),
@@ -17850,7 +17851,7 @@ function onTmuxHere(run2) {
 }
 function listTmuxHere(args, { anyTmux = false } = {}) {
   const read2 = (server, beforeNoStart = false) => {
-    const now = askTmux(server, ["-u", ...args], void 0, { beforeNoStart });
+    const now = askTmux(server, args, void 0, { beforeNoStart });
     if (now.answer === "unknown") throw now.error;
     return now.answer === "output" ? now.output : "";
   };
@@ -17876,7 +17877,7 @@ var init_tmux_here = __esm({
     init_runtime_namespace();
     init_tmux_client_execution();
     daemonExecutable = "";
-    readTmuxHere = (args, limitMs) => onTmuxHere((server) => readTmux(server, ["-u", ...args], { limitMs }));
+    readTmuxHere = (args, limitMs) => onTmuxHere((server) => readTmux(server, args, { limitMs }));
     changeTmuxHere = (args) => onTmuxHere((server) => changeTmux(server, args));
     sessionRunsHere = (session) => listTmuxHere(["list-sessions", "-F", "#{session_name}"]).split("\n").includes(session);
   }
@@ -120471,7 +120472,7 @@ function readFrom(server, serverEnded2 = false) {
 }
 function read(server, args, pinned2 = {}) {
   const options = { limitMs: TMUX_ANSWER_MS, deletedSocket: true, ...pinned2 };
-  const ask3 = () => askTmux(server, ["-u", ...args], void 0, options);
+  const ask3 = () => askTmux(server, args, void 0, options);
   let answer = ask3();
   if (answer.answer === "unknown" && /server exited|lost server/u.test(answer.error.message))
     answer = ask3();
@@ -122162,27 +122163,18 @@ function sameFile2(a, b) {
     return a === b;
   }
 }
-function tmux5(client, socket, args) {
+function tmux5(client, socket, args, mayStartServer = false) {
   try {
-    return execFileSync25(client, ["-S", socket, "-u", ...args], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: TMUX_LIMIT_MS,
-      // On Linux, SIGTERM doesn't end a tmux that waits for the connection (#1267).
-      killSignal: "SIGKILL",
-      env: withBundledTmuxResources(client, process.env)
-    });
+    const options = { limitMs: TMUX_LIMIT_MS, mayStartServer };
+    return changeTmux(serverAt(client, socket), args, options);
   } catch (error) {
-    if (error.code !== "ETIMEDOUT") throw error;
-    const command4 = args.find((arg) => /^[a-z]/u.test(arg)) ?? "";
-    throw noAnswer(
-      `tmux ${command4} did not answer within ${TMUX_LIMIT_MS / 1e3} s.`,
-      error
-    );
+    if (error instanceof TmuxError && error.code === "TMUX_TIMEOUT") throw noAnswer(error);
+    throw error;
   }
 }
 function stderrOf(error) {
-  const failure4 = error;
+  const cause = error instanceof TmuxError ? error.cause : error;
+  const failure4 = cause;
   return String(failure4.stderr ?? failure4.message ?? "");
 }
 function executableFromLsof(output) {
@@ -122410,10 +122402,7 @@ function createUpgradeIo(options) {
       const format = "#{socket_path}	#{pid}	#{start_time}	#{version}";
       const now = ask2(client, socket, ["list-sessions", "-F", format], { deletedSocket: true });
       if (now.answer === "unknown")
-        throw noAnswer(
-          `Could not read the server at ${socket}: ${sentence(now.error.message)}`,
-          now.error
-        );
+        throw noAnswer(now.error, `Could not read the server at ${socket}: `);
       const line = now.answer === "output" ? now.output.split("\n")[0] ?? "" : "";
       const [socketPath = "", pid = "", startTime = "", version = ""] = line.split("	");
       if (!/^\d+$/u.test(pid) || !/^\d+$/u.test(startTime)) return null;
@@ -122432,7 +122421,8 @@ function createUpgradeIo(options) {
     },
     scratchFeatures: (client) => withScratchServer(client, "tmi-upgrade-", async ({ socket: at }) => {
       try {
-        tmux5(client, at, ["-f", "/dev/null", "new-session", "-d", "-s", "probe", "sleep", "600"]);
+        const probe = ["-f", "/dev/null", "new-session", "-d", "-s", "probe", "sleep", "600"];
+        tmux5(client, at, probe, true);
         const answer = nativeCommands((args) => tmux5(client, at, args));
         return answer === "no-server" ? "unknown" : answer;
       } catch {
@@ -122492,7 +122482,7 @@ function createUpgradeIo(options) {
     },
     listPanes(client, at) {
       const now = ask2(client, at, ["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT]);
-      if (now.answer === "unknown") throw noAnswer(sentence(now.error.message), now.error);
+      if (now.answer === "unknown") throw noAnswer(now.error);
       if (now.answer !== "output") throw new Error("No tmux server is running here any more.");
       return now.output.split("\n").filter(Boolean);
     },
@@ -122609,7 +122599,7 @@ The restart continues in the background. Log: ${handle.log}`);
         if (now.answer === "no-server") return true;
         if (Date.now() > deadline) {
           if (now.answer !== "unknown") return false;
-          throw noAnswer(sentence(now.error.message), now.error);
+          throw noAnswer(now.error);
         }
         execFileSync25("/bin/sleep", ["0.1"]);
       }
@@ -122633,11 +122623,12 @@ The restart continues in the background. Log: ${handle.log}`);
             const copy = join77(folder, "snapshot.json");
             const sessions = snapshot2.sessions.map((session) => ({ ...session, adopted: false }));
             writeFileSync33(copy, JSON.stringify({ ...snapshot2, sessions }), { mode: 384 });
-            tmux5(client, at, [
+            const hold = [
               ...["-f", "/dev/null", "new-session", "-d", "-s", HOLD_SESSION, "sleep", "600", ";"],
               ...["set-option", "-g", "default-shell", "/bin/sh", ";"],
               ...["set-option", "-g", "default-command", "exec sleep 600"]
-            ]);
+            ];
+            tmux5(client, at, hold, true);
             const outcome = await onServer(
               client,
               at,
@@ -122680,7 +122671,7 @@ The restart continues in the background. Log: ${handle.log}`);
     nowSec: () => Math.floor(Date.now() / 1e3)
   };
 }
-var processTable2, TMUX_LIMIT_MS, noAnswer, ask2, sentence, NO_SERVER2, ServerIdentitySchemaZ, WorkerStateSchemaZ, WorkerResultSchemaZ, SIGNALS;
+var processTable2, TMUX_LIMIT_MS, noAnswer, serverAt, ask2, sentence, NO_SERVER2, ServerIdentitySchemaZ, WorkerStateSchemaZ, WorkerResultSchemaZ, SIGNALS;
 var init_io = __esm({
   "packages/daemon/src/tmux-upgrade/io.ts"() {
     "use strict";
@@ -122702,17 +122693,13 @@ var init_io = __esm({
     init_shell_work();
     processTable2 = () => readProcessTable({ timeout: 5e3, maxBuffer: 64 * 1024 * 1024 });
     TMUX_LIMIT_MS = 1e4;
-    noAnswer = (reason3, cause) => new IdeError(reason3, { code: NO_ANSWER, exitCode: 1, cause });
-    ask2 = (client, socket, args, options = {}) => askTmux(
-      {
-        executable: client,
-        environment: withBundledTmuxResources(client, process.env),
-        select: ["-S", socket]
-      },
-      ["-u", ...args],
-      void 0,
-      { limitMs: TMUX_LIMIT_MS, ...options }
-    );
+    noAnswer = (error, what = "") => new IdeError(`${what}${sentence(error.message)}`, { code: NO_ANSWER, exitCode: 1, cause: error });
+    serverAt = (client, socket) => ({
+      executable: client,
+      environment: withBundledTmuxResources(client, process.env),
+      select: ["-S", socket]
+    });
+    ask2 = (client, socket, args, options = {}) => askTmux(serverAt(client, socket), args, void 0, { limitMs: TMUX_LIMIT_MS, ...options });
     sentence = (text2) => /[.!?]$/u.test(text2) ? text2 : `${text2}.`;
     NO_SERVER2 = /no server running|error connecting|failed to connect|connection refused/u;
     ServerIdentitySchemaZ = z156.object({
