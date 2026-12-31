@@ -22,6 +22,7 @@ export {
   changeTmuxAsync,
   openTmux,
   openTmuxAside,
+  openTmuxPipes,
   readTmux,
   readTmuxVersion,
   readTmuxVersionAsync,

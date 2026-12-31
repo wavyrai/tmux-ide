@@ -1,4 +1,10 @@
-import { execFile, execFileSync, spawn, type ExecFileSyncOptions } from "node:child_process";
+import {
+  execFile,
+  execFileSync,
+  spawn,
+  type ChildProcessWithoutNullStreams,
+  type ExecFileSyncOptions,
+} from "node:child_process";
 import { TmuxError } from "./errors.ts";
 import { tmuxArguments } from "./literal-argument.ts";
 import {
@@ -369,6 +375,25 @@ export function openTmuxAside(server: TmuxServer, args: readonly string[]): void
   // Without a listener a missing program would end this process (#1258).
   child.once("error", () => undefined);
   child.unref();
+}
+
+/**
+ * A client that stays and talks with us through its three pipes, as in control
+ * mode. It has no limit and isn't ended for its caller, who also listens for
+ * "error": on the process, for a program that can't start, and on each pipe.
+ * tmux's own options, such as `-C`, go first in `args`.
+ */
+export function openTmuxPipes(
+  server: TmuxServer,
+  args: readonly string[],
+): ChildProcessWithoutNullStreams {
+  const line = commandLine(server, args, readable(false));
+  try {
+    return spawn(server.executable, line, { env: server.environment, stdio: "pipe" });
+  } catch (error) {
+    // Thrown at once for a file that the system can't run.
+    throw startError(server, args, 0, error);
+  }
 }
 
 /**

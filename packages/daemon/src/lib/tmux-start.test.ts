@@ -21,6 +21,7 @@ import {
   configureTmuxClientResolver,
   openTmux,
   openTmuxAside,
+  openTmuxPipes,
   readTmux,
   readTmuxVersion,
   readTmuxVersionAsync,
@@ -1056,6 +1057,45 @@ describe("a wait without a limit", () => {
 
 /** What is left of the system's reason. Linux gives a file that isn't a program to a shell, which fails. */
 const notAProgram = process.platform === "darwin" ? "the system could not start it (ENOEXEC)" : "";
+
+describe("a client that talks through its pipes", () => {
+  it("is there at once, and says and hears everything until its input ends", async () => {
+    const tmux = standIn(
+      'echo "$* $TERM_PROGRAM"\necho problem >&2\nwhile read -r line; do echo "heard $line"; done\nexit 3',
+    );
+    const child = openTmuxPipes(
+      { ...tmux, environment: { ...process.env, TERM_PROGRAM: "mine" } },
+      ["-C", "attach-session", "-t", "a;"],
+    );
+    const said = { out: "", error: "" };
+    child.stdout.on("data", (chunk) => (said.out += String(chunk)));
+    child.stderr.on("data", (chunk) => (said.error += String(chunk)));
+    const closed = new Promise((resolve) => child.once("close", resolve));
+    child.stdin.write("one\n");
+    await vi.waitFor(() => expect(said.out).toContain("heard one\n"), 5_000);
+    child.stdin.end("two\n");
+    expect(await closed).toBe(3);
+    expect(said).toEqual({
+      out: "-S /tmp/private/one.sock -N -u -C attach-session -t a\\; mine\nheard one\nheard two\n",
+      error: "problem\n",
+    });
+  });
+
+  it("says that there is no tmux through its process, and that a file is no program", async () => {
+    const child = openTmuxPipes(server(join(folder, "none")), ["-C", "attach-session"]);
+    const error = await new Promise((resolve) => child.once("error", resolve));
+    expect(error).toMatchObject({ code: "ENOENT" });
+
+    writeFileSync(join(folder, "tmux"), "\0not a program", { mode: 0o755 });
+    const open = () => openTmuxPipes(server(join(folder, "tmux")), ["-C", "attach-session"]);
+    if (process.platform === "darwin")
+      expect(open).toThrow(
+        new TmuxError(`tmux attach-session failed: ${notAProgram}`, "TMUX_ERROR"),
+      );
+    // Linux gives it to a shell, which fails.
+    else expect(await new Promise((resolve) => open().once("exit", resolve))).not.toBe(0);
+  });
+});
 
 describe("the version of the program", () => {
   const ways: [string, typeof readTmuxVersionAsync][] = [
