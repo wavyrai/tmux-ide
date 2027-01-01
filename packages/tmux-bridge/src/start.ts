@@ -273,7 +273,7 @@ export async function waitForTmux(
 ): Promise<void> {
   const line = commandLine(server, args, readable(false));
   try {
-    // To Node, 0 is no limit.
+    // 0 is no limit.
     await started(server, args, line, 0, { signal });
   } catch (error) {
     if (!signal.aborted) throw error;
@@ -293,25 +293,33 @@ function started(
   if (signal?.aborted) return Promise.reject(cancelled());
   return new Promise((resolve, reject) => {
     const failed = (error: unknown) => reject(startError(server, args, limitMs, error));
-    const options = { ...callOptions(server, limitMs, maxOutput), cwd };
-    let stopped = false;
+    // Not Node's own limit. It first throws away the output that it hasn't read, and when the
+    // client had ended with 0 by then, calls that a success. A list then looks empty.
+    const options = { ...callOptions(server, 0, maxOutput), cwd };
+    let stopped: "cancelled" | "limit" | undefined;
+    let limit: ReturnType<typeof setTimeout> | undefined;
     try {
       const child = execFile(server.executable, line, options, (error, stdout, stderr) => {
-        signal?.removeEventListener("abort", stop);
+        clearTimeout(limit);
+        signal?.removeEventListener("abort", cancel);
         // Bun leaves what tmux printed out of the error.
         const cause = error && Object.assign(error, { stdout, stderr });
-        if (stopped) reject(cancelled(cause));
+        if (stopped === "cancelled") reject(cancelled(cause));
+        else if (stopped)
+          failed(Object.assign(cause ?? new Error(), { stdout, stderr, killed: true }));
         else if (cause) failed(cause);
         else resolve(stdout);
       });
-      // As Node does at the limit. Its own `signal` settles before the client is gone.
-      const stop = () => {
-        stopped = true;
+      // Node's own `signal` settles before the client is gone.
+      const stop = (why: typeof stopped) => {
+        stopped ??= why;
         child.stdout?.destroy();
         child.stderr?.destroy();
         child.kill("SIGKILL");
       };
-      signal?.addEventListener("abort", stop, { once: true });
+      const cancel = () => stop("cancelled");
+      signal?.addEventListener("abort", cancel, { once: true });
+      if (limitMs > 0) limit = setTimeout(() => stop("limit"), limitMs);
       // The client can end without reading it; its exit says what happened.
       child.stdin?.once("error", () => undefined);
       child.stdin?.end(input);

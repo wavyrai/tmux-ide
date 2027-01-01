@@ -995,6 +995,24 @@ describe("a call that doesn't hold up the process", () => {
     expect(Date.now() - begun).toBeLessThan(2_000);
   });
 
+  // Else a list that came too late looks empty, and the daemon closes what isn't on it.
+  it("never takes an answer that came at its limit for an empty one", async () => {
+    const asked = changeTmuxAsync(standIn("echo %1"), ["list-panes"], { limitMs: 200 });
+    // The client answers and ends while this process is busy. After that, the end of the
+    // limit comes before the answer is read: timers go first, and this isn't one.
+    setImmediate(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1_500));
+    await expect(asked).rejects.toMatchObject({
+      code: "TMUX_TIMEOUT",
+      message: "tmux list-panes did not answer within 0.2 s",
+    });
+  });
+
+  it("fails at its limit, also when tmux itself ended well before the end of its output", async () => {
+    await expect(
+      changeTmuxAsync(standIn("echo %1\nsleep 3 &"), ["list-panes"], { limitMs: 500 }),
+    ).rejects.toMatchObject({ code: "TMUX_TIMEOUT", cause: { stdout: "%1\n" } });
+  });
+
   it("runs in the folder that its caller names", async () => {
     const [here, there] = [standIn("pwd -P"), realpathSync(folder)];
     expect(await changeTmuxAsync(here, ["new-session"], { cwd: there })).toBe(`${there}\n`);

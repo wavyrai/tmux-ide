@@ -690,23 +690,29 @@ function started(server, args, line, limitMs, { signal, input, maxOutput, cwd } 
   if (signal?.aborted) return Promise.reject(cancelled());
   return new Promise((resolve48, reject) => {
     const failed = (error) => reject(startError(server, args, limitMs, error));
-    const options = { ...callOptions(server, limitMs, maxOutput), cwd };
-    let stopped2 = false;
+    const options = { ...callOptions(server, 0, maxOutput), cwd };
+    let stopped2;
+    let limit;
     try {
       const child = execFile3(server.executable, line, options, (error, stdout, stderr) => {
-        signal?.removeEventListener("abort", stop3);
+        clearTimeout(limit);
+        signal?.removeEventListener("abort", cancel);
         const cause = error && Object.assign(error, { stdout, stderr });
-        if (stopped2) reject(cancelled(cause));
+        if (stopped2 === "cancelled") reject(cancelled(cause));
+        else if (stopped2)
+          failed(Object.assign(cause ?? new Error(), { stdout, stderr, killed: true }));
         else if (cause) failed(cause);
         else resolve48(stdout);
       });
-      const stop3 = () => {
-        stopped2 = true;
+      const stop3 = (why) => {
+        stopped2 ??= why;
         child.stdout?.destroy();
         child.stderr?.destroy();
         child.kill("SIGKILL");
       };
-      signal?.addEventListener("abort", stop3, { once: true });
+      const cancel = () => stop3("cancelled");
+      signal?.addEventListener("abort", cancel, { once: true });
+      if (limitMs > 0) limit = setTimeout(() => stop3("limit"), limitMs);
       child.stdin?.once("error", () => void 0);
       child.stdin?.end(input);
     } catch (error) {

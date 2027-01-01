@@ -138,6 +138,7 @@ describe("server probe ownership proof", () => {
       "no-server",
     ],
   ])("says why a probe missed: %s", async (_label, error, failure) => {
+    const timer = vi.spyOn(globalThis, "setTimeout");
     mocks.execute.mockRejectedValue(error);
     const result = await createDiagnosedTmuxServerProbe(process.execPath)({
       kind: "path",
@@ -147,9 +148,8 @@ describe("server probe ownership proof", () => {
     expect(await createTmuxServerProbe(process.execPath)({ kind: "path", path: socket.path })).toBe(
       null,
     );
-    expect(mocks.execute.mock.calls[0]?.[2]).toMatchObject({
-      timeout: TMUX_SERVER_PROBE_TIMEOUT_MS,
-    });
+    expect(timer).toHaveBeenCalledWith(expect.any(Function), TMUX_SERVER_PROBE_TIMEOUT_MS);
+    timer.mockRestore();
   });
   it("reports unparsable output and a foreign socket as misses with a reason", async () => {
     const probe = createDiagnosedTmuxServerProbe(process.execPath);
