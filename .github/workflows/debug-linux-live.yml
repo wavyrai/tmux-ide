@@ -14,8 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest live 3 times", ref: 4195486d76d7142fccbffe02e2e93e7757a6a7b4, files: "src/lib/__tests__/first-server-live.test.ts " }
-          - { name: "rest units normal config", ref: 4195486d76d7142fccbffe02e2e93e7757a6a7b4, files: "src/lib/__tests__/workspace-open.test.ts src/lib/fleet-lifecycle-authority.test.ts src/lib/pinned-runner-no-start.test.ts " }
+          - { name: "rest panes", ref: ca883a5a6e6a5f3477648e9de04840610f6d2617, files: "src/lib/__tests__/project-actions-frozen-tmux-live.test.ts src/lib/__tests__/observer-idle-overhead-live.test.ts src/lib/pane-io-live.test.ts src/lib/pane-read-mark-live.test.ts " }
+          - { name: "rest servers", ref: ca883a5a6e6a5f3477648e9de04840610f6d2617, files: "src/lib/__tests__/server-returns-live.test.ts src/lib/__tests__/second-server-live.test.ts src/lib/embedded-tmux-server-owners-live.test.ts " }
+          - { name: "rest units 3 times normal config", ref: ca883a5a6e6a5f3477648e9de04840610f6d2617, files: "src/lib/tmux-start.test.ts src/lib/tmux-external-interaction-observer.test.ts src/lib/tmux-external-interaction-observer.live.test.ts src/lib/native-journal-control-connection.test.ts src/lib/native-journal-control-deadlines.test.ts src/lib/bounded-tmux-read-pipe-holder.test.ts src/lib/__tests__/bounded-tmux-read.test.ts src/lib/__tests__/daemon-tmux-environment.test.ts src/architecture/tmux-starts.test.ts" }
     steps:
       - uses: actions/checkout@v4
         with:
