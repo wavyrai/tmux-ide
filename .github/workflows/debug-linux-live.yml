@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest archive 3 times, normal config", ref: b789c14046f7b3d99372934173bc79d4289a56a6, files: "src/lib/archive-file.test.ts" }
+          - { name: "rest archive 3 times, normal config", ref: f15b768196030392c3a54bad620fa7ed27c4f886, files: "src/lib/archive-file.test.ts src/lib/__tests__/private-operation-lock.test.ts" }
     steps:
       - uses: actions/checkout@v4
         with:
