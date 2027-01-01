@@ -14,9 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest panes", ref: 9f80453cfe0cbb91ac8ea4c732c03047dc0290af, files: "src/lib/__tests__/unanswered-panes-live.test.ts src/lib/__tests__/workspace-pane-creation-live.test.ts src/lib/__tests__/fleet-session-create-identity-live.test.ts src/lib/tmux-session-mutation-fence-live.test.ts src/lib/tmux-session-mutation-fence-names-live.test.ts" }
-          - { name: "rest frozen", ref: 9f80453cfe0cbb91ac8ea4c732c03047dc0290af, files: "src/lib/__tests__/project-actions-frozen-tmux-live.test.ts src/lib/__tests__/slow-tmux-live.test.ts src/lib/tmux-terminal-color-live.test.ts src/lib/respawn-pane-held-live.test.ts src/lib/respawn-pane-held-daemon-live.test.ts" }
-          - { name: "rest units 3 times normal config", ref: 9f80453cfe0cbb91ac8ea4c732c03047dc0290af, files: "src/lib/__tests__/workspace-pane-creation.test.ts src/lib/__tests__/workspace-open.test.ts src/lib/fleet-lifecycle-authority.test.ts src/lib/session-creation-server.test.ts src/lib/respawn-pane-held.test.ts src/lib/tmux-server-session-create.test.ts src/lib/tmux-terminal-color.test.ts" }
+          - { name: "rest archive 3 times, normal config", ref: b789c14046f7b3d99372934173bc79d4289a56a6, files: "src/lib/archive-file.test.ts" }
     steps:
       - uses: actions/checkout@v4
         with:
