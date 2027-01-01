@@ -1,3 +1,4 @@
+import { sessionTmuxRun } from "./tmux-unanswered.ts";
 import { createPaneReaderResolver } from "./tmux-pane-reader.ts";
 import { createNativeBrowserResolver } from "./tmux-native-browser.ts";
 import { createNativeSurfaceContextResolver } from "./native-surface-context.ts";
@@ -300,11 +301,17 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
       }),
     },
   });
+  const credentialLifetime = new AbortController();
   const paneCreation = new WorkspacePaneCreationAuthority({
     daemonInstanceId: generation,
     registry: workspaceRegistry,
     tmuxAuthority: authority,
-    io: { runTmux: generationRun },
+    io: {
+      runTmux: sessionTmuxRun(
+        sessionMutationFence.wrapAsync(generationRunAsync),
+        credentialLifetime.signal,
+      ),
+    },
   });
   let disposed = false;
   let observerStarted: Promise<void> | null = null;
@@ -341,7 +348,6 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
   const assertOpen = () => {
     if (disposed) throw new Error("Tmux server owner is retired");
   };
-  const credentialLifetime = new AbortController();
   const sourceCredentials = new PaneSourceCredentialAuthority({
     run: (args) => {
       assertOpen();

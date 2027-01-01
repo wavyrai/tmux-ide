@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { expect, it } from "vitest";
 import { TmuxReadStopped } from "./bounded-tmux-read.ts";
-import { TmuxSessionUnknownError } from "./session-creation-server.ts";
+import { TmuxSessionUnknownError } from "./tmux-unanswered.ts";
 import { createNativeTmuxSessionCreator } from "./tmux-server-session-create.ts";
 
 type Options = Parameters<typeof createNativeTmuxSessionCreator>[0];

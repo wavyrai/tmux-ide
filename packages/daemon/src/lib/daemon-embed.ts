@@ -158,7 +158,7 @@ import {
 import {
   readLiveSessionSummariesOf,
   readSessionsOf,
-  readAdoptedFleet,
+  readAdoptedFleetAsync,
   type FleetSessionFacts,
   type SessionsReader,
 } from "../command-center/discovery.ts";
@@ -168,6 +168,7 @@ import { WorkspacePromotionAuthority, WorkspacePromotionError } from "./workspac
 import { WorkspaceOpenHandoffCoordinator } from "./workspace-open-handoff.ts";
 import { FleetLifecycleAuthority } from "./fleet-lifecycle-authority.ts";
 import { createSessionCreationServer } from "./session-creation-server.ts";
+import { sessionTmuxRun } from "./tmux-unanswered.ts";
 import { AppWindowMutationAuthority } from "./app-window-mutation.ts";
 import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts";
 import { replaceOtherUpdater } from "./chrome-updater-owner.ts";
@@ -995,9 +996,7 @@ async function startHttpServer({
   paneStreamRuntime: PaneStreamRuntime;
   catalogLiveSessions: () => ReturnType<typeof readLiveSessionSummariesOf>;
   readSessions: SessionsReader;
-  catalogFleet: () =>
-    | ReturnType<typeof readAdoptedFleet>
-    | Promise<ReturnType<typeof readAdoptedFleet>>;
+  catalogFleet: () => FleetSessionFacts[] | null | Promise<FleetSessionFacts[] | null>;
   fleetPreviewCapture: (
     liveSessionId: string,
     signal?: AbortSignal,
@@ -1469,7 +1468,12 @@ async function startEmbeddedDaemonGeneration(
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
       tmuxAuthority,
-      io: { runTmux: nativeGenerationTmuxRunner },
+      io: {
+        runTmux: sessionTmuxRun(
+          sessionMutationFence.wrapAsync(fleetFactsTmuxRunner),
+          sessionReads.signal,
+        ),
+      },
     });
     // Agent chats as tmux panes (#893). Chats whose panes survived the last
     // daemon come back here, dormant until their next prompt.
@@ -1559,10 +1563,12 @@ async function startEmbeddedDaemonGeneration(
       productVersion,
       startedAt,
       registry: workspaceRegistry,
-      runTmux: nativeGenerationTmuxRunner,
+      runTmux: sessionTmuxRun(fleetFactsTmuxRunner, sessionReads.signal),
       sessionServer: () => sessionCreationServer.runner(),
       readFleet: () =>
-        readAdoptedFleet(workspaceRegistry, (args) => catalogTmuxRunner(args, { inventory: true })),
+        readAdoptedFleetAsync(workspaceRegistry, (args) =>
+          catalogTmuxAsyncRunner(args, sessionReads.signal, { inventory: true }),
+        ),
     });
     const appWindowMutation = new AppWindowMutationAuthority({
       daemonInstanceId: instanceId,

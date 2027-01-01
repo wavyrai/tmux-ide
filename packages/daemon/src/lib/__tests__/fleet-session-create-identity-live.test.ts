@@ -31,7 +31,8 @@ describe.skipIf(!hasTmux)("native fleet creation incarnation receipt", () => {
       productVersion: "test",
       startedAt: new Date().toISOString(),
       ensureChromeUpdater: false,
-      runTmux: run,
+      runTmux: async (args) => run(args),
+      readFleet: async () => null,
       registry: {
         list: () => [...workspaces],
         add: (input) => {

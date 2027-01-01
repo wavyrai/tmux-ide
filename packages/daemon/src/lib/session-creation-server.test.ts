@@ -2,17 +2,14 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi, type Mock } from "vitest";
 import { classifyTmuxError, TmuxError, type TmuxAnswer } from "@tmux-ide/tmux-bridge";
 import { TmuxReadStopped } from "./bounded-tmux-read.ts";
-import {
-  createSessionCreationServer,
-  sessionTmuxRun,
-  TmuxNotAnsweringError,
-} from "./session-creation-server.ts";
+import { createSessionCreationServer } from "./session-creation-server.ts";
+import { sessionTmuxRun, TmuxNotAnsweringError } from "./tmux-unanswered.ts";
 
 const named = { executablePath: "/fixture/tmux", socketSelector: { kind: "name", name: "x" } };
 const atPath = { executablePath: "/fixture/tmux", socketSelector: { kind: "path", path: "/x" } };
 type Authority = Parameters<typeof createSessionCreationServer>[0];
 
-function rig(authority: object = named) {
+function rig(authority: object = named, signal?: AbortSignal) {
   const state = { alive: true, waits: 0, other: false as boolean | null };
   const answer = vi.fn(async (_args: readonly string[]) => "");
   const fresh = vi.fn(async (_args: readonly string[]) => "");
@@ -25,6 +22,7 @@ function rig(authority: object = named) {
     delay: async () => void (state.waits += 1),
     ask,
     fresh: made,
+    signal,
   });
   const use = () => server.use({ identity: { pid: "7", startTime: "1" }, runAsync: answer });
   return { state, answer, ask, made, fresh, isOther, server, use };
@@ -158,6 +156,18 @@ describe("where a new session goes (#1089)", () => {
     r.state.other = null; // Nobody can tell whether it is another process.
     await expect(r.server.runner()).rejects.toThrow("timed out");
     expect(r.fresh).not.toHaveBeenCalled();
+  });
+
+  it("waits for no server to end once the daemon stops", async () => {
+    const stop = new AbortController();
+    const r = rig(named, stop.signal);
+    r.use();
+    r.answer.mockImplementation(async () => {
+      stop.abort();
+      throw new Error("Tmux read cancelled");
+    });
+    await expect(r.server.runner()).rejects.toBeInstanceOf(TmuxNotAnsweringError);
+    expect(r.state.waits).toBe(0);
   });
 
   it("goes past a server whose number another process has (#1124)", async () => {

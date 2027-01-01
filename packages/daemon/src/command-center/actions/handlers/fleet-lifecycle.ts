@@ -8,7 +8,7 @@ import type {
 } from "@tmux-ide/contracts";
 
 import { FleetLifecycleAuthorityError } from "../../../lib/fleet-lifecycle-authority.ts";
-import { TmuxNotAnsweringError } from "../../../lib/session-creation-server.ts";
+import { TmuxNotAnsweringError } from "../../../lib/tmux-unanswered.ts";
 import { ActionError } from "../errors.ts";
 import type { ActionExecutionContext } from "../registry.ts";
 

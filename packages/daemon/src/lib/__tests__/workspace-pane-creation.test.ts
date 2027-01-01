@@ -23,6 +23,7 @@ import {
   WorkspacePaneCreationError,
   type WorkspacePaneCreationIo,
 } from "../workspace-pane-creation.ts";
+import { TmuxReadStopped } from "../bounded-tmux-read.ts";
 import { WorkspaceRegistry } from "../workspace-registry.ts";
 import { memorablePaneName } from "../../terminal/protocol/pane-display-name.ts";
 
@@ -72,11 +73,25 @@ class FakeTmux {
   failRecoveryInventory = false;
   failCleanupProof = false;
   creations = 0;
+  /** As when a hook renames the new window before it gets its marks. */
+  unmarked = false;
+  dead = false;
+
+  /** What the command that makes a pane also sets on it. */
+  #mark(args: readonly string[]): void {
+    this.options.clear();
+    if (this.unmarked) return;
+    for (const [, option, value] of args
+      .join(" ")
+      .matchAll(/set-option -p -t \S+ (@\w+) ([\w.-]+)/gu))
+      this.options.set(option!, value!);
+  }
 
   run = (args: readonly string[]): string => {
     const owned = [...args];
     this.calls.push(owned);
-    switch (args[0]) {
+    const splits = args[0] === "if-shell" && args[5]!.startsWith("split-window");
+    switch (splits ? "split-window" : args[0]) {
       case "has-session":
         return "";
       case "set-environment":
@@ -86,7 +101,7 @@ class FakeTmux {
         this.paneId = `%${6 + this.creations}`;
         this.windowId = `@${2 + this.creations}`;
         this.exists = true;
-        this.options.clear();
+        this.#mark(args);
         this.windowName = args[args.indexOf("-n") + 1]!;
         this.paneCount = 1;
         if (this.throwAfterCreate) throw new Error("uncertain create failure");
@@ -96,13 +111,16 @@ class FakeTmux {
         this.paneId = `%${6 + this.creations}`;
         this.windowId = this.sourceWindowId;
         this.exists = true;
-        this.options.clear();
+        this.#mark(args);
         this.paneTitle = "";
         this.paneCount = 2;
-        if (args.includes(";")) this.options.set("@tmux_ide_creation_id", args.at(-1)!);
         if (this.throwAfterCreate) throw new Error("uncertain create failure");
         return this.malformedCreateOutput ? "malformed" : `${this.paneId}\t${this.windowId}`;
       case "set-option": {
+        if (args.includes("-u")) {
+          this.options.delete(args.at(-1)!);
+          return "";
+        }
         const option = args.at(-2)!;
         const value = args.at(-1)!;
         if (option === this.failOption) {
@@ -145,19 +163,32 @@ class FakeTmux {
       case "list-panes":
         if (args.includes("-s")) {
           const format = args.at(-1);
-          if (format === "#{pane_id}\t#{@tmux_ide_pane_id}") {
+          if (format === "#{pane_id}\t#{window_id}\t#{pane_index}\t#{@tmux_ide_pane_id}") {
             return [
-              ...(this.sourceExists ? [`${this.sourcePaneId}\t${this.sourceSemanticPaneId}`] : []),
+              ...(this.sourceExists
+                ? [
+                    [this.sourcePaneId, this.sourceWindowId, 4, this.sourceSemanticPaneId].join(
+                      "\t",
+                    ),
+                  ]
+                : []),
               ...(this.exists
-                ? [`${this.paneId}\t${this.options.get("@tmux_ide_pane_id") ?? ""}`]
+                ? [
+                    [this.paneId, this.windowId, 5, this.options.get("@tmux_ide_pane_id")].join(
+                      "\t",
+                    ),
+                  ]
                 : []),
             ].join("\n");
           }
-          if (format === "#{pane_id}\t#{window_id}\t#{@tmux_ide_creation_id}") {
+          if (format?.endsWith("#{pane_dead}")) {
             return this.exists
-              ? [this.paneId, this.windowId, this.options.get("@tmux_ide_creation_id") ?? ""].join(
-                  "\t",
-                )
+              ? [
+                  ...[this.paneId, this.windowId],
+                  this.options.get("@tmux_ide_creation_id") ?? "",
+                  this.options.get("@tmux_ide_unfinished") ?? "",
+                  this.dead ? "1" : "0",
+                ].join("\t")
               : "";
           }
           if (!this.exists) return "";
@@ -249,7 +280,7 @@ function rig(
     registry,
     io: {
       canonicalProjectDir: () => "/canonical/project",
-      runTmux: fake.run,
+      runTmux: async (args) => fake.run(args),
       resolveHarness,
       resolveMission: options.resolveMission ?? (async (_workspace, _root, missionId) => missionId),
       isMissingTmuxTarget: (error) => (error as Error).message.includes("missing"),
@@ -378,7 +409,15 @@ describe("WorkspacePaneCreationAuthority", () => {
       "/canonical/project",
       "-n",
       "tmux-ide-100000000000400080000000",
+      ";",
+      "if-shell",
+      "-F",
+      "-t",
+      "=runtime-session:=tmux-ide-100000000000400080000000",
+      "#{==:#{window_name},tmux-ide-100000000000400080000000}",
+      expect.stringContaining(`@tmux_ide_creation_id ${OPERATION} ; set-option`),
     ]);
+    expect(fake.options.has("@tmux_ide_unfinished")).toBe(false);
     expect(fake.calls).toContainEqual([
       "set-environment",
       "-r",
@@ -417,7 +456,7 @@ describe("WorkspacePaneCreationAuthority", () => {
       "codex",
     );
     const create = fake.calls.find((call) => call[0] === "new-window")!;
-    expect(create).toEqual([
+    expect(create.slice(0, create.indexOf(";"))).toEqual([
       "new-window",
       "-d",
       "-P",
@@ -463,30 +502,17 @@ describe("WorkspacePaneCreationAuthority", () => {
     });
 
     const created = await authority.create(splitRequest);
-    expect(fake.calls.find((call) => call[0] === "split-window")).toEqual([
-      "split-window",
-      "-h",
-      "-d",
-      "-P",
-      "-F",
-      "#{pane_id}\t#{window_id}",
-      "-t",
-      "%1",
-      "-c",
-      "/canonical/project",
-      "-e",
-      "LANG=en_US.UTF-8",
-      "-e",
-      "TMUX_IDE_ROLE=worker",
-      "'/opt/bin/codex' '--approval-mode' 'safe'",
-      ";",
-      "set-option",
-      "-p",
-      "-t",
-      "{next}",
-      "@tmux_ide_creation_id",
-      OPERATION,
+    const [split, ...others] = fake.calls.filter((call) => call[0] === "if-shell");
+    expect(others).toEqual([]);
+    expect(split!.slice(1, 5)).toEqual([
+      ...["-F", "-t", "%1", "#{==:#{window_id}.#{pane_index},@1.4}"],
     ]);
+    expect(split![5]).toContain(
+      "split-window -h -d -P -F '#{pane_id}\t#{window_id}' -t %1 -c '/canonical/project' -e 'LANG=en_US.UTF-8' -e 'TMUX_IDE_ROLE=worker' ",
+    );
+    expect(split![5]).toContain("--approval-mode");
+    expect(split![5]).toContain(`set-option -p -t @1.5 @tmux_ide_creation_id ${OPERATION} ;`);
+    expect(split![6]).toBe("display-message -p tmux-ide-pane-moved");
     expect(fake.calls.some((call) => call[0] === "new-window")).toBe(false);
     expect(fake.paneTitle).toBe("Reviewer");
     expect(created.resource.semanticPaneId).toBe("pane.10000000000040008000000000000001");
@@ -609,7 +635,7 @@ describe("WorkspacePaneCreationAuthority", () => {
       registry,
       io: {
         canonicalProjectDir: () => realpathSync(root),
-        runTmux: fake.run,
+        runTmux: async (args) => fake.run(args),
         isMissingTmuxTarget: (error) => (error as Error).message.includes("missing"),
         creationFailureCannotHaveMutated: () => false,
       },
@@ -627,7 +653,7 @@ describe("WorkspacePaneCreationAuthority", () => {
     );
     const create = fake.calls.find((call) => call[0] === "new-window")!;
     expect(create).toContain("TMUX_IDE_PROFILE=portable");
-    expect(create.at(-1)).toBe(`'${realpathSync("/bin/sh")}' '-c' 'sleep 30'`);
+    expect(create[create.indexOf(";") - 1]).toBe(`'${realpathSync("/bin/sh")}' '-c' 'sleep 30'`);
     expect(create).not.toContain("portable-agent");
   });
 
@@ -663,7 +689,10 @@ describe("WorkspacePaneCreationAuthority", () => {
     const authority = new WorkspacePaneCreationAuthority({
       daemonInstanceId: DAEMON,
       registry,
-      io: { canonicalProjectDir: () => realpathSync(root), runTmux: fake.run },
+      io: {
+        canonicalProjectDir: () => realpathSync(root),
+        runTmux: async (args) => fake.run(args),
+      },
     });
 
     await expect(
@@ -727,7 +756,10 @@ describe("WorkspacePaneCreationAuthority", () => {
     const authority = new WorkspacePaneCreationAuthority({
       daemonInstanceId: DAEMON,
       registry,
-      io: { canonicalProjectDir: () => realpathSync(root), runTmux: fake.run },
+      io: {
+        canonicalProjectDir: () => realpathSync(root),
+        runTmux: async (args) => fake.run(args),
+      },
     });
 
     await expect(
@@ -860,19 +892,39 @@ describe("WorkspacePaneCreationAuthority", () => {
     );
     Object.assign(process.env, hostileEnvironment);
     try {
+      const run = createPinnedWorkspaceTmuxRunner({
+        executablePath,
+        socketSelector: { kind: "name", name: "default" },
+      });
       const authority = new WorkspacePaneCreationAuthority({
         daemonInstanceId: DAEMON,
         registry,
-        tmuxAuthority: {
-          executablePath,
-          socketSelector: { kind: "name", name: "default" },
-        },
+        io: { runTmux: async (args) => run(args) },
       });
       await expect(
         authority.create(
           request({ intent: { kind: "terminal", workspaceName: "workspace.environment" } }),
         ),
       ).resolves.toMatchObject({ outcome: "created" });
+      // The one that the authority uses by itself: this tmux prints what it was given.
+      const printer = join(root, "printing-tmux");
+      writeFileSync(printer, "#!/bin/sh\nexec /usr/bin/env\n", { mode: 0o755 });
+      const socketPath = join(root, "s");
+      const server = createServer();
+      await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+      try {
+        const runAsync = createPinnedWorkspaceTmuxAsyncRunner({
+          executablePath: printer,
+          socketSelector: { kind: "path", path: socketPath },
+        });
+        const printed = (await runAsync(["display-message"])).split("\n");
+        // The shell adds some of its own.
+        const given = printed.filter((line) => !/^(?:PWD|SHLVL|_)=/u.test(line)).sort();
+        const allowed = ["COLORTERM=truecolor", "LANG=en_US.UTF-8", "LC_ALL=C"];
+        expect(given).toEqual([...allowed, "TERM=screen-256color"]);
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
     } finally {
       restoreExecutor();
       for (const [name, value] of originalEnvironment) {
@@ -1020,7 +1072,7 @@ describe("WorkspacePaneCreationAuthority", () => {
     await expect(authority.create(request())).rejects.toSatisfy(
       (error: unknown) => errorCode(error) === "pane_creation_failed",
     );
-    expect(fake.calls).toContainEqual(["kill-window", "-t", "@3"]);
+    expect(fake.calls).toContainEqual(["kill-pane", "-t", "%7"]);
     expect(fake.exists).toBe(false);
   });
 
@@ -1031,7 +1083,7 @@ describe("WorkspacePaneCreationAuthority", () => {
     await expect(authority.create(request())).rejects.toSatisfy(
       (error: unknown) => errorCode(error) === "pane_creation_failed",
     );
-    expect(fake.calls).toContainEqual(["kill-window", "-t", "@3"]);
+    expect(fake.calls).toContainEqual(["kill-pane", "-t", "%7"]);
     expect(fake.exists).toBe(false);
   });
 
@@ -1042,13 +1094,14 @@ describe("WorkspacePaneCreationAuthority", () => {
     await expect(authority.create(request())).rejects.toSatisfy(
       (error: unknown) => errorCode(error) === "pane_cleanup_unproven",
     );
-    expect(fake.calls.some((call) => call[0] === "kill-window")).toBe(false);
+    expect(fake.calls.some((call) => call[0] === "kill-pane")).toBe(false);
     expect(fake.exists).toBe(true);
   });
 
   it("pins an uncertain failure without adopting or killing by provisional name", async () => {
     const fake = new FakeTmux();
     fake.throwAfterCreate = true;
+    fake.unmarked = true;
     const { authority } = rig({ fake });
     await expect(authority.create(request())).rejects.toSatisfy(
       (error: unknown) => errorCode(error) === "pane_cleanup_unproven",
@@ -1058,7 +1111,7 @@ describe("WorkspacePaneCreationAuthority", () => {
       (error: unknown) => errorCode(error) === "pane_cleanup_unproven",
     );
     expect(fake.creations).toBe(1);
-    expect(fake.calls.some((call) => call[0] === "kill-window")).toBe(false);
+    expect(fake.calls.some((call) => call[0] === "kill-pane")).toBe(false);
     expect(fake.exists).toBe(true);
   });
 
@@ -1079,7 +1132,7 @@ describe("WorkspacePaneCreationAuthority", () => {
       (error: unknown) => errorCode(error) === "pane_cleanup_unproven",
     );
     expect(fake.exists).toBe(true);
-    expect(fake.calls.some((call) => call[0] === "kill-window")).toBe(false);
+    expect(fake.calls.some((call) => call[0] === "kill-pane")).toBe(false);
   });
 
   it("fails closed when an external mutation removes cleanup ownership proof", async () => {
@@ -1090,7 +1143,7 @@ describe("WorkspacePaneCreationAuthority", () => {
     await expect(authority.create(request())).rejects.toSatisfy(
       (error: unknown) => errorCode(error) === "pane_cleanup_unproven",
     );
-    expect(fake.calls.some((call) => call[0] === "kill-window")).toBe(false);
+    expect(fake.calls.some((call) => call[0] === "kill-pane")).toBe(false);
     expect(fake.exists).toBe(true);
   });
 
@@ -1110,7 +1163,7 @@ describe("WorkspacePaneCreationAuthority", () => {
     await expect(authority.create(request())).rejects.toSatisfy(
       (error: unknown) => errorCode(error) === "pane_cleanup_unproven",
     );
-    expect(fake.calls.some((call) => call[0] === "kill-window")).toBe(false);
+    expect(fake.calls.some((call) => call[0] === "kill-pane")).toBe(false);
   });
 
   it("never duplicates a resource when external mutation invalidates an idempotent replay", async () => {
@@ -1132,7 +1185,7 @@ describe("WorkspacePaneCreationAuthority", () => {
       registry,
       io: {
         canonicalProjectDir: () => "/canonical/project",
-        runTmux: fake.run,
+        runTmux: async (args) => fake.run(args),
         resolveHarness,
         resolveMission: async (_workspace, _root, missionId) => missionId,
         isMissingTmuxTarget: (error) => (error as Error).message.includes("missing"),
@@ -1200,6 +1253,40 @@ describe("WorkspacePaneCreationAuthority", () => {
     await expect(
       authority.create(request({ operationId: "50000000-0000-4000-8000-000000000001" })),
     ).rejects.toSatisfy((error: unknown) => errorCode(error) === "operation_capacity");
+    expect(fake.creations).toBe(128);
+  });
+
+  it("says that tmux doesn't answer, and forgets no pane, while tmux is silent", async () => {
+    const { registry, fake, resolveHarness } = rig();
+    let silent = false;
+    let questions = 0;
+    const authority = new WorkspacePaneCreationAuthority({
+      daemonInstanceId: DAEMON,
+      registry,
+      io: {
+        canonicalProjectDir: () => "/canonical/project",
+        runTmux: async (args) => {
+          questions += 1;
+          if (silent) throw new TmuxReadStopped();
+          return fake.run(args);
+        },
+        resolveHarness,
+      },
+    });
+    const numbered = (index: number) =>
+      request({ operationId: `60000000-0000-4000-8000-${String(index).padStart(12, "0")}` });
+    for (let index = 1; index <= 128; index += 1) await authority.create(numbered(index));
+    // A replay asks for its pane, and a new request at the limit for which panes are closed.
+    for (const index of [128, 129]) {
+      [silent, questions] = [true, 0];
+      await expect(authority.create(numbered(index))).rejects.toMatchObject({
+        code: "workspace_unavailable",
+        message: expect.stringMatching(/^tmux does not answer, so nothing was started/u),
+      });
+      expect(questions).toBe(1);
+    }
+    silent = false;
+    await expect(authority.create(numbered(128))).resolves.toMatchObject({ outcome: "replayed" });
     expect(fake.creations).toBe(128);
   });
 
