@@ -14,7 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest archive 3 times normal config", ref: d0645e8c81395487ef74bebcdb7ef9f5f11cfe96, files: "src/lib/archive-file.test.ts" }
+          - { name: "rest chats 3 times", ref: c5755e9f79227b94283387bd993762b52a27cdc3, files: "src/chat/chat-agent-state-live.test.ts src/chat/chat-panes-live.test.ts src/chat/chat-runtime-live.test.ts" }
+          - { name: "rest slow", ref: c5755e9f79227b94283387bd993762b52a27cdc3, files: "src/lib/__tests__/slow-tmux-live.test.ts src/lib/__tests__/project-actions-frozen-tmux-live.test.ts src/lib/silent-tmux-live.test.ts" }
+          - { name: "rest units 3 times normal config", ref: c5755e9f79227b94283387bd993762b52a27cdc3, files: "src/lib/tmux-start.test.ts src/lib/tmux-server-probe.test.ts src/lib/bounded-tmux-read-pipe-holder.test.ts src/lib/__tests__/bounded-tmux-read.test.ts" }
     steps:
       - uses: actions/checkout@v4
         with:
