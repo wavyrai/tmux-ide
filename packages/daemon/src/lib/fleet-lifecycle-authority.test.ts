@@ -32,7 +32,7 @@ import {
   TmuxNotAnsweringError,
   TmuxSessionUnknownError,
   type SessionTmuxRun,
-} from "./session-creation-server.ts";
+} from "./tmux-unanswered.ts";
 
 const GENERATION = "3f1c9a2e-6d4b-4a1c-8e2f-0a1b2c3d4e5f";
 const OPERATION = "31dbe843-d1e8-42e6-b6d3-d994d9d3f5be";
@@ -95,7 +95,7 @@ function rig(answer: (args: readonly string[]) => string | null = () => null) {
     },
     // This is the daemon-generation-pinned runner seam. No default-socket
     // executable exists in this test, so any ambient `tmux` call would fail.
-    runTmux: (args) => {
+    runTmux: async (args) => {
       calls.push([...args]);
       const said = answer(args);
       if (said !== null) return said;
@@ -538,8 +538,8 @@ describe("FleetLifecycleAuthority", () => {
       productVersion: "2.8.0",
       startedAt: "2026-08-13T00:00:00.000Z",
       registry: { list: () => [], add: () => undefined as never },
-      readFleet: () => null,
-      runTmux: (args) => {
+      readFleet: async () => null,
+      runTmux: async (args) => {
         calls.push([...args]);
         return "";
       },
@@ -554,7 +554,8 @@ describe("FleetLifecycleAuthority", () => {
         target: { kind: "new-session", displayName: "Review", cwd },
       }),
     ).rejects.toMatchObject({ code: "fleet_unavailable" });
-    expect(calls).toEqual([]);
+    // Only the question whether this agent is there already.
+    expect(calls.map((args) => args[1])).toEqual(["list-panes"]);
   });
 
   it("serializes revision-fenced provisioning and stamps only through its pinned runner", async () => {
@@ -596,8 +597,8 @@ describe("FleetLifecycleAuthority", () => {
       productVersion: "2.8.0",
       startedAt: "2026-08-13T00:00:00.000Z",
       registry: { list: () => [...workspaces], add: () => workspaces[0]! },
-      readFleet: facts,
-      runTmux: (args) => {
+      readFleet: async () => facts(),
+      runTmux: async (args) => {
         calls.push([...args]);
         if (args[0] === "split-window" || args[0] === "new-window") {
           pendingPane = `%${nextPane++}`;
@@ -609,11 +610,9 @@ describe("FleetLifecycleAuthority", () => {
             currentCommand: "claude",
             active: false,
           });
-          return pendingPane;
-        }
-        if (args[0] === "set-option" && args.at(-2) === "@tmux_ide_pane_id") {
-          const pane = panes.find((item) => item.runtimePaneId === args[3]);
-          if (pane) (pane as { semanticPaneId: string | null }).semanticPaneId = args.at(-1)!;
+          const own = args.at(args.indexOf("@tmux_ide_pane_id") + 1)!;
+          (panes.at(-1) as { semanticPaneId: string | null }).semanticPaneId = own;
+          return `$1\t${pendingPane}`;
         }
         if (args[0] === "has-session" && args[2] === "=_tmux-ide-chrome") return "";
         return "";
@@ -649,7 +648,7 @@ describe("FleetLifecycleAuthority", () => {
       "%1",
       "-P",
       "-F",
-      "#{pane_id}",
+      "#{session_id}\t#{pane_id}",
       "-e",
       "COLORTERM=truecolor",
       "-e",
@@ -657,6 +656,9 @@ describe("FleetLifecycleAuthority", () => {
       "-c",
       cwd,
       "env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' claude",
+      ...[";", "set-option", "-p", "@tmux_ide_creation_id", OPERATION],
+      ...[";", "set-option", "-p", "@tmux_ide_unfinished", expect.stringMatching(/^\w{32}$/u)],
+      ...[";", "set-option", "-p", "@tmux_ide_pane_id", `pane.agent.${OPERATION}`],
     ]);
     expect(calls).toContainEqual(["set-environment", "-r", "-t", "=demo:", "NO_COLOR"]);
     expect(calls).toContainEqual(["set-environment", "-t", "=demo:", "COLORTERM", "truecolor"]);
@@ -676,9 +678,8 @@ describe("FleetLifecycleAuthority", () => {
         productVersion: "2.8.0",
         startedAt: "2026-08-13T00:00:00.000Z",
         registry: { list: () => [], add: (input) => input as Workspace },
-        runTmux: () => {
-          throw new Error("not the server for sessions");
-        },
+        readFleet: async () => [],
+        runTmux: () => Promise.reject(new Error("not the server for sessions")),
         sessionServer: async () => {
           if (refusal && asked >= servers.length) throw refusal;
           return servers[Math.min(asked++, servers.length - 1)]!;
@@ -784,10 +785,8 @@ describe("FleetLifecycleAuthority", () => {
         productVersion: "2.8.0",
         startedAt: "2026-08-13T00:00:00.000Z",
         registry: { list: () => [], add: (input) => input as Workspace },
-        readFleet: () => [],
-        runTmux: () => {
-          throw new Error("not the server for sessions");
-        },
+        readFleet: async () => [],
+        runTmux: () => Promise.reject(new Error("not the server for sessions")),
         sessionServer,
       }).provisionAgent(OPERATION, GENERATION, {
         expectedCatalogRevision: fleetCatalogRevisionForFacts([]),
@@ -799,12 +798,12 @@ describe("FleetLifecycleAuthority", () => {
     const commands: string[] = [];
     const run = async (args: readonly string[]) => {
       commands.push(args[0]!);
-      return args[0] === "new-session" ? "%9" : "";
+      return args[0] === "new-session" ? "$4\t%9" : "";
     };
     // This fleet never shows the pane, so the session is taken away again: there too.
     await expect(provision(async () => run)).rejects.toThrow("not confirmed");
-    expect(commands[0]).toBe("new-session");
-    expect(commands.at(-1)).toBe("kill-session");
+    expect(commands.slice(0, 2)).toEqual(["-u", "new-session"]);
+    expect(commands.at(-1)).toBe("kill-pane");
     const unknown = new TmuxNotAnsweringError(new Error("refused."));
     await expect(provision(() => Promise.reject(unknown))).rejects.toBe(unknown);
   });
@@ -824,11 +823,11 @@ describe("FleetLifecycleAuthority", () => {
         renameSession: () => found[0]!,
         persist: (_name, config) => Object.assign(found[0]!, config),
       },
-      readFleet: () =>
+      readFleet: async () =>
         found.map(({ sessionName }) => ({
           ...{ name: sessionName, appCreated: true, cwd: "/", panes },
         })),
-      runTmux: () => "",
+      runTmux: async () => "",
       sessionServer: async () => async (args) => {
         if (args[0] === "new-session") {
           const name = args[args.indexOf("-s") + 1]!;
@@ -839,11 +838,12 @@ describe("FleetLifecycleAuthority", () => {
             ideConfigPath: null,
             addedAt: "",
           });
-          return "%9";
+          return "$4\t%9";
         }
-        if (args.at(-2) === "@tmux_ide_pane_id")
-          panes.push({ runtimePaneId: "%9", semanticPaneId: args.at(-1)! } as (typeof panes)[0]);
-        expect(args[0]).not.toBe("kill-session");
+        const own = args[args.indexOf("@tmux_ide_pane_id") + 1]!;
+        if (args.includes("@tmux_ide_pane_id"))
+          panes.push({ runtimePaneId: "%9", semanticPaneId: own } as (typeof panes)[0]);
+        expect(args[0]).not.toMatch(/^kill/u);
         return "";
       },
     });
@@ -875,10 +875,10 @@ describe("FleetLifecycleAuthority", () => {
           return workspace;
         },
       },
-      readFleet: () => [],
-      runTmux: (args) => {
+      readFleet: async () => [],
+      runTmux: async (args) => {
         calls.push([...args]);
-        if (args[0] === "new-session" && args.includes("-P")) return "%9";
+        if (args[0] === "new-session" && args.includes("-P")) return "$4\t%9";
         if (args.includes("@agent_launch")) throw new Error("decoration failed");
         return "";
       },
@@ -896,20 +896,22 @@ describe("FleetLifecycleAuthority", () => {
     expect(calls.find((args) => args[0] === "new-session")).toEqual([
       "new-session",
       "-d",
+      "-P",
+      "-F",
+      "#{session_id}\t#{pane_id}",
       "-e",
       "COLORTERM=truecolor",
       "-e",
       "COLORFGBG=15;0",
+      "-e",
+      expect.stringMatching(new RegExp(`^TMUX_IDE_AGENT_REQUEST=${OPERATION}/\\w{32}$`, "u")),
       "-s",
-      expect.stringMatching(/^review-/u),
-      "-P",
-      "-F",
-      "#{pane_id}",
+      expect.stringMatching(/^review-[0-9a-f]{20}$/u),
       "-c",
       realpathSync(cwd),
       "env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' claude",
     ]);
-    expect(calls).toContainEqual(["kill-session", "-t", expect.stringMatching(/^=review-.*:$/u)]);
+    expect(calls).toContainEqual(["kill-pane", "-t", "%9"]);
   });
 
   it("refuses to stop or restart a chat pane, and still lets its pane be killed (#896)", async () => {
@@ -946,8 +948,8 @@ describe("FleetLifecycleAuthority", () => {
       productVersion: "2.8.0",
       startedAt: "2026-08-13T00:00:00.000Z",
       registry: { list: () => [], add: () => ({}) as Workspace },
-      readFleet: facts,
-      runTmux: (args) => {
+      readFleet: async () => facts(),
+      runTmux: async (args) => {
         calls.push([...args]);
         if (args[0] === "display-message") return "claude\t/tmp\n";
         return "";
@@ -980,17 +982,23 @@ describe("FleetLifecycleAuthority", () => {
     await expect(
       authority.mutateAgent(operation(2), GENERATION, input(terminalPane, "stop")),
     ).resolves.toMatchObject({ outcome: "applied", mutation: "stop" });
-    expect(calls.some((args) => args[0] === "send-keys" && args.includes("%3"))).toBe(true);
+    expect(calls.some((args) => args[3] === "%3" && args[5]?.startsWith("'send-keys'"))).toBe(true);
     // And still restarted.
     await expect(
       authority.mutateAgent(operation(4), GENERATION, input(terminalPane, "restart")),
     ).resolves.toMatchObject({ outcome: "applied", mutation: "restart" });
-    expect(calls.some((args) => args[0] === "respawn-pane" && args.includes("%3"))).toBe(true);
+    expect(calls.some((args) => args[3] === "%3" && args[5]?.startsWith("'respawn-pane'"))).toBe(
+      true,
+    );
 
     // Killing the chat's pane is its close path; the chat runtime sees the pane go.
     await expect(
       authority.mutateAgent(operation(3), GENERATION, input(chatPane, "kill")),
     ).resolves.toMatchObject({ outcome: "applied", mutation: "kill" });
-    expect(calls).toContainEqual(["kill-pane", "-t", "%2"]);
+    expect(calls).toContainEqual([
+      // tmux itself looks whether the pane still has the process that was listed.
+      ...["if-shell", "-F", "-t", "%2", "#{==:#{pane_pid},202}"],
+      ...["'kill-pane' '-t' '%2'", "display-message -p 'tmux-ide-pane-gone'"],
+    ]);
   });
 });

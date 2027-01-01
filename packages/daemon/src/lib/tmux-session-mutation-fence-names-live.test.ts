@@ -61,7 +61,7 @@ it.each(["a:b", "$x", "$", "=y", "plain"])(
       const daemon = randomUUID();
       const creation = new WorkspacePaneCreationAuthority({
         ...{ daemonInstanceId: daemon, registry },
-        io: { runTmux: run, canonicalProjectDir: () => root },
+        io: { runTmux: async (args) => run(args), canonicalProjectDir: () => root },
       });
       await selected(() =>
         creation.create({

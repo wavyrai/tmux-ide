@@ -2,7 +2,7 @@ import { exactId, exactTargetAsync, type ExactTarget } from "@tmux-ide/tmux-brid
 import { TmuxError } from "@tmux-ide/tmux-bridge";
 import { TmuxReadStopped } from "./bounded-tmux-read.ts";
 import { liveSessionIdForNativeIdentity } from "./live-session-identity.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
 import { realpath, stat } from "node:fs/promises";
 import {
@@ -15,8 +15,7 @@ import {
   type WorkspaceSessionCreateResult,
 } from "@tmux-ide/contracts";
 import type { WorkspaceRegistry } from "./workspace-registry.ts";
-import { readAdoptedFleet } from "../command-center/discovery.ts";
-import type { FleetSessionFacts } from "../command-center/discovery.ts";
+import type { FleetPaneFacts, FleetSessionFacts } from "../command-center/discovery.ts";
 import {
   fleetAgentIdForPane,
   fleetCatalogRevisionForFacts,
@@ -37,14 +36,23 @@ import {
 } from "./fleet-agent-lifecycle.ts";
 import { respawnPaneHeld } from "./respawn-pane-held.ts";
 import {
+  askedFor,
+  CREATION_OPTION,
+  markCommands,
+  markCurrent,
+  SEMANTIC_PANE_OPTION,
+  UNFINISHED_OPTION,
+} from "./pane-request-marks.ts";
+import { tmuxCommandLine } from "./tmux-command-line.ts";
+import {
   TmuxNotAnsweringError,
+  TmuxOutcomeUnknownError,
   TmuxSessionUnknownError,
-  sessionTmuxRun,
+  tmuxUnanswered,
   type SessionTmuxRun as Run,
-} from "./session-creation-server.ts";
+} from "./tmux-unanswered.ts";
 import { serverNotRunning } from "./tmux-server-presence.ts";
 import {
-  prepareTmuxTruecolorEnvironment,
   prepareTmuxTruecolorEnvironmentAsync,
   tmuxTruecolorEnvironmentCommands,
   TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
@@ -62,9 +70,37 @@ const FOLDER_CODE_LENGTH = 20;
  * (#1245, #1256).
  */
 const CREATED_BY = "TMUX_IDE_SESSION_REQUEST";
+/**
+ * In the environment of a session made for an agent, until its pane has the
+ * marks of `pane-request-marks.ts`: the operation, and what was asked for.
+ */
+const AGENT_FOR = "TMUX_IDE_AGENT_REQUEST";
 /** What the system says of a folder that is gone, closed off or no folder. */
 const FOLDER_FAULTS = ["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP", "ENAMETOOLONG"];
 const IDENTITY_FORMAT = "#{pid}\t#{session_id}\t#{session_created}";
+/** In the command line of every agent that starts in a pane of its own. */
+const AGENT_START = truecolorShellCommand("").trim();
+const PANE_GONE = "tmux-ide-pane-gone";
+const SAY_GONE = `display-message -p '${PANE_GONE}'`;
+/** The same after a lost answer and a restart of the daemon. */
+const agentPaneId = (creationId: string) => `pane.agent.${creationId}`;
+
+/** A pane made for an agent, by the operation `creationId`. */
+interface AgentPane {
+  readonly sessionId: string;
+  readonly paneId: string;
+  readonly creationId: string;
+  /** All its marks are there. */
+  readonly finished: boolean;
+}
+/** What an action does to the pane of one agent. False means that the pane has gone. */
+interface AgentChange {
+  readonly paneId: string;
+  run(commands: readonly string[][]): Promise<boolean>;
+  respawn(respawn: string[]): Promise<boolean>;
+  /** What a failure says about the agent. */
+  told(error: unknown): unknown;
+}
 const sleep = (milliseconds: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 
@@ -88,11 +124,13 @@ export class FleetLifecycleAuthority {
   readonly #productVersion: string;
   readonly #startedAt: string;
   readonly #registry: Pick<WorkspaceRegistry, "list" | "add" | "renameSession" | "persist">;
-  readonly #runTmux: (args: readonly string[]) => string;
+  readonly #runTmux: Run;
   readonly #sessionServer: () => Promise<Run>;
   readonly #ensureChromeUpdater: boolean;
-  readonly #readFleet: () => FleetSessionFacts[] | null;
+  readonly #readFleet: () => Promise<FleetSessionFacts[] | null>;
   readonly #operations = new Map<string, { fingerprint: string; result: unknown }>();
+  /** The agents that nobody knows of whether they were made: what was asked for, and by which operation. */
+  readonly #unknownAgents = new Map<string, string>();
   #tail: Promise<void> = Promise.resolve();
 
   constructor(options: {
@@ -100,10 +138,11 @@ export class FleetLifecycleAuthority {
     productVersion: string;
     startedAt: string;
     registry: Pick<WorkspaceRegistry, "list" | "add" | "renameSession" | "persist">;
-    runTmux: (args: readonly string[]) => string;
+    runTmux: Run;
     /** The server a new session goes to; by default the one of `runTmux`. */
     sessionServer?: () => Promise<Run>;
-    readFleet?: () => FleetSessionFacts[] | null;
+    /** Null when tmux gave no answer. */
+    readFleet: () => Promise<FleetSessionFacts[] | null>;
     /** Independent visual owners do not need an additional chrome updater process. */
     ensureChromeUpdater?: boolean;
   }) {
@@ -113,9 +152,8 @@ export class FleetLifecycleAuthority {
     this.#registry = options.registry;
     this.#ensureChromeUpdater = options.ensureChromeUpdater ?? true;
     this.#runTmux = options.runTmux;
-    const run = sessionTmuxRun(async (args) => options.runTmux(args));
-    this.#sessionServer = options.sessionServer ?? (async () => run);
-    this.#readFleet = options.readFleet ?? (() => readAdoptedFleet(this.#registry));
+    this.#sessionServer = options.sessionServer ?? (async () => options.runTmux);
+    this.#readFleet = options.readFleet;
   }
 
   createSession(
@@ -382,7 +420,7 @@ export class FleetLifecycleAuthority {
     const fingerprint = JSON.stringify(["agent", input]);
     const replay = this.#replay<FleetAgentMutateResult>(operationId, fingerprint);
     if (replay) return { ...replay, outcome: "replayed" };
-    const facts = this.#requireFleet();
+    const facts = await this.#requireFleet();
     const resource = projectFleetCatalog(
       facts,
       {
@@ -417,15 +455,26 @@ export class FleetLifecycleAuthority {
         "chat_pane",
         "Chats are stopped from the chat itself.",
       );
-    if (input.mutation === "stop") await this.#stopAgent(pane.runtimePaneId);
-    else if (input.mutation === "restart") {
-      prepareTmuxTruecolorEnvironment(this.#runTmux, session.name);
-      const catalogSession = resource.sessions.find(
-        (item) => item.sessionId === input.fleetSessionId,
-      )!;
-      const catalogAgent = catalogSession.agents.find((item) => item.agentId === input.agentId)!;
-      await this.#restartAgent(pane.runtimePaneId, launchCommandForHarness(catalogAgent.harness));
-    } else this.#runTmux(["kill-pane", "-t", pane.runtimePaneId]);
+    const change = this.#changing(pane, input.mutation);
+    try {
+      if (input.mutation === "stop") await this.#stopAgent(change);
+      else if (input.mutation === "restart") {
+        const live = await this.#paneStartAndPath(pane);
+        await prepareTmuxTruecolorEnvironmentAsync(this.#runTmux, session.name);
+        const catalogSession = resource.sessions.find(
+          (item) => item.sessionId === input.fleetSessionId,
+        )!;
+        const catalogAgent = catalogSession.agents.find((item) => item.agentId === input.agentId)!;
+        const command = launchCommandForHarness(catalogAgent.harness);
+        await this.#restartAgent(change, live, command);
+      } else if (!(await change.run([["kill-pane", "-t", pane.runtimePaneId]])))
+        throw this.#agentGone();
+    } catch (error) {
+      const told = change.told(error);
+      // tmux may have done it, so this request never does it again.
+      if (told instanceof TmuxOutcomeUnknownError) this.#remember(operationId, fingerprint, told);
+      throw told;
+    }
     const result: FleetAgentMutateResult = {
       operationId,
       daemonInstanceId: this.#daemonInstanceId,
@@ -457,149 +506,286 @@ export class FleetLifecycleAuthority {
     const replay = this.#replay<FleetAgentProvisionResult>(operationId, fingerprint);
     if (replay) return { ...replay, outcome: "replayed" };
 
-    const before = this.#requireFleet();
-    if (fleetCatalogRevisionForFacts(before) !== input.expectedCatalogRevision)
-      throw new FleetLifecycleAuthorityError(
-        "catalog_changed",
-        "Fleet catalog changed; refresh and retry.",
-      );
-
-    let sessionName: string;
-    let workspaceName: string;
-    let cwd: string;
-    let paneId: string;
-    let createdSession = false;
-    let run: Run = async (args) => this.#runTmux(args);
-    if (input.target.kind === "new-session") {
-      cwd = await this.#canonicalDir(input.target.cwd);
-      const identity = this.#sessionIdentity(input.target.displayName, cwd);
-      sessionName = identity.sessionName;
-      workspaceName = identity.workspaceName;
-      if (this.#registry.list().some((workspace) => workspace.sessionName === sessionName))
-        throw new FleetLifecycleAuthorityError(
-          "workspace_conflict",
-          "The requested session already exists.",
-        );
-      run = await this.#sessionServer();
-      const newSession = [
-        "new-session",
-        "-d",
-        ...TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
-        "-s",
-        sessionName,
-        "-P",
-        "-F",
-        "#{pane_id}",
-        "-c",
-        cwd,
-        truecolorShellCommand(input.command),
-      ];
-      const output = await run(newSession).catch((error: unknown) => {
-        throw error instanceof TmuxReadStopped ? new TmuxSessionUnknownError(error) : error;
-      });
-      paneId = output.trim();
-      createdSession = true;
-      await prepareTmuxTruecolorEnvironmentAsync(run, sessionName);
-      const target = await exactTargetAsync(run, sessionName);
-      await run(["set-environment", "-t", target, "TMUX_IDE", "1"]);
-      await run(adoptMarkArgv(target));
-    } else {
-      const target = input.target;
-      const session = before.find(
-        (item) => fleetSessionIdForName(item.name) === target.fleetSessionId,
-      );
-      if (!session)
-        throw new FleetLifecycleAuthorityError(
-          "session_not_found",
-          "Fleet session is no longer live.",
-        );
-      sessionName = session.name;
-      await prepareTmuxTruecolorEnvironmentAsync(run, sessionName);
-      workspaceName =
-        this.#registry.list().find((workspace) => workspace.sessionName === sessionName)?.name ??
-        sessionName;
-      const targetPane = target.targetSemanticPaneId
-        ? session.panes.find((pane) => pane.semanticPaneId === target.targetSemanticPaneId)
-        : undefined;
-      if (target.placement !== "window" && !targetPane)
-        throw new FleetLifecycleAuthorityError("pane_not_found", "Target pane is no longer live.");
-      cwd = target.inheritTargetCwd
-        ? targetPane!.currentPath
-        : await this.#canonicalDir(target.cwd ?? session.cwd);
-      const command =
-        target.placement === "window"
-          ? ["new-window", "-t", await exactTargetAsync(run, sessionName), "-P", "-F", "#{pane_id}"]
-          : [
-              "split-window",
-              target.placement === "split-h" ? "-h" : "-v",
-              "-t",
-              targetPane!.runtimePaneId,
-              "-P",
-              "-F",
-              "#{pane_id}",
-            ];
-      const output = await run([
-        ...command,
-        ...TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
-        "-c",
-        cwd,
-        truecolorShellCommand(input.command),
-      ]);
-      paneId = output.trim();
-    }
-
-    if (!/^%[0-9]+$/u.test(paneId)) {
-      if (createdSession) await this.#tryKillSession(sessionName, run);
-      throw new FleetLifecycleAuthorityError(
-        "spawn_failed",
-        "tmux did not return a pane identity.",
-      );
-    }
-    const semanticPaneId = `pane.agent.${randomUUID()}`;
+    const { expectedCatalogRevision, ...wanted } = input;
+    const asked = askedFor(wanted);
+    let pane: AgentPane | null;
+    let run = this.#runTmux;
     try {
-      // The new pane names its session by id, whatever the session is called.
-      if (!createdSession) await run(watchForAppArgv(paneId));
-      await run(["set-option", "-p", "-t", paneId, "@tmux_ide_pane_id", semanticPaneId]);
-      await run(["set-option", "-p", "-t", paneId, "@agent_launch", input.command]);
-      await run(["set-option", "-p", "-t", paneId, "@agent_hint", input.harness]);
-      await run(["select-pane", "-t", paneId, "-T", input.displayTitle]);
-      if (this.#ensureChromeUpdater) {
-        await run(startUpdaterArgv());
-      }
+      if (input.target.kind === "new-session") run = await this.#sessionServer();
+      pane = await this.#findAgent(run, operationId, asked, input.harness);
     } catch (error) {
-      if (createdSession) await this.#tryKillSession(sessionName, run);
-      else this.#tryTmux(["kill-pane", "-t", paneId]);
+      throw tmuxUnanswered(error) ? this.#notAnswering(error) : error;
+    }
+    const found = pane;
+    if (!pane) {
+      const before = await this.#requireFleet();
+      if (fleetCatalogRevisionForFacts(before) !== expectedCatalogRevision)
+        throw new FleetLifecycleAuthorityError(
+          "catalog_changed",
+          "Fleet catalog changed; refresh and retry.",
+        );
+      pane = await this.#startAgent(run, operationId, asked, input, before);
+    }
+    let after: FleetSessionFacts[];
+    let sessionFacts: FleetSessionFacts | undefined;
+    let paneFacts: FleetPaneFacts | undefined;
+    let workspaceName: string;
+    try {
+      if (!pane.finished) await this.#finishAgent(run, pane, asked, input);
+      after = await this.#requireFleet();
+      const semanticPaneId = agentPaneId(pane.creationId);
+      for (const session of after) {
+        paneFacts = session.panes.find((item) => item.semanticPaneId === semanticPaneId);
+        sessionFacts = session;
+        if (paneFacts) break;
+      }
+      if (!sessionFacts || !paneFacts)
+        throw new FleetLifecycleAuthorityError(
+          "spawn_unconfirmed",
+          "Spawned pane was not confirmed.",
+        );
+      const { name } = sessionFacts;
+      if (input.target.kind === "new-session") {
+        const cwd = await this.#canonicalDir(input.target.cwd).catch(() => sessionFacts!.cwd);
+        const identity = this.#sessionIdentity(input.target.displayName, cwd);
+        workspaceName = this.#registerCreated(identity.workspaceName, name, cwd);
+      } else
+        workspaceName =
+          this.#registry.list().find((workspace) => workspace.sessionName === name)?.name ?? name;
+    } catch (error) {
+      const unavailable =
+        error instanceof FleetLifecycleAuthorityError && error.code === "fleet_unavailable";
+      if (tmuxUnanswered(error) || unavailable) {
+        // It stays: the next request for the same agent finds it and finishes it.
+        this.#agentUnknown(asked, pane.creationId);
+        throw new TmuxOutcomeUnknownError(error, "the agent was started");
+      }
+      // What was there before this request isn't closed.
+      if (!found) await run(["kill-pane", "-t", pane.paneId]).catch(() => undefined);
       throw error;
     }
-    const after = this.#requireFleet();
-    const sessionFacts = after.find((item) => item.name === sessionName);
-    const paneFacts = sessionFacts?.panes.find((pane) => pane.semanticPaneId === semanticPaneId);
-    if (!sessionFacts || !paneFacts) {
-      if (createdSession) await this.#tryKillSession(sessionName, run);
-      else this.#tryTmux(["kill-pane", "-t", paneId]);
-      throw new FleetLifecycleAuthorityError(
-        "spawn_unconfirmed",
-        "Spawned pane was not confirmed.",
-      );
-    }
-    if (createdSession)
-      try {
-        workspaceName = this.#registerCreated(workspaceName, sessionName, cwd);
-      } catch (error) {
-        await this.#tryKillSession(sessionName, run);
-        throw error;
-      }
+    // Only a request that was answered before is a replay: nobody hears of that again.
+    const answered = found?.finished && this.#unknownAgents.get(asked) !== pane.creationId;
+    this.#unknownAgents.delete(asked);
     const result: FleetAgentProvisionResult = {
       operationId,
       daemonInstanceId: this.#daemonInstanceId,
-      outcome: "created",
-      fleetSessionId: fleetSessionIdForName(sessionName),
-      agentId: fleetAgentIdForPane(sessionName, paneFacts),
+      outcome: answered ? "replayed" : "created",
+      fleetSessionId: fleetSessionIdForName(sessionFacts.name),
+      agentId: fleetAgentIdForPane(sessionFacts.name, paneFacts),
       catalogRevision: fleetCatalogRevisionForFacts(after),
       workspaceName,
     };
     this.#remember(operationId, fingerprint, result);
     return result;
+  }
+
+  /**
+   * The agent that this request made before, or one that another request for
+   * the same agent didn't finish, or never heard of again. Not one that a
+   * person made something else of.
+   */
+  async #findAgent(
+    run: Run,
+    operationId: string,
+    asked: string,
+    harness: string,
+  ): Promise<AgentPane | null> {
+    const unknown = this.#unknownAgents.get(asked);
+    const made = [operationId, ...(unknown ? [unknown] : [])];
+    const wanted = [
+      ...made.map((id) => `#{==:#{${CREATION_OPTION}},${id}}`),
+      `#{==:#{${UNFINISHED_OPTION}},${asked}}`,
+      `#{m:*/${asked},#{${AGENT_FOR}}}`,
+    ].reduceRight((rest, condition) => `#{||:${condition},${rest}}`);
+    const listing = await run([
+      "-u",
+      "list-panes",
+      "-a",
+      "-f",
+      wanted,
+      "-F",
+      [
+        "#{session_id}",
+        "#{pane_id}",
+        `#{${CREATION_OPTION}}`,
+        `#{${UNFINISHED_OPTION}}`,
+        `#{${SEMANTIC_PANE_OPTION}}`,
+        `#{${AGENT_FOR}}`,
+        "#{pane_dead}",
+        "#{@agent_hint}",
+        "#{pane_start_command}",
+      ].join("\t"),
+    ]);
+    let same: AgentPane | null = null;
+    for (const line of listing.split("\n")) {
+      const [sessionId, paneId, marked, unfinished, semanticId, session, dead, hint, ...start] =
+        line.split("\t");
+      if (!sessionId || !/^%\d+$/u.test(paneId ?? "")) continue;
+      let [creationId = "", madeFor = ""] = [marked, unfinished];
+      if (!creationId && !semanticId && start.join("\t").includes(AGENT_START)) {
+        // The list shows tmux's global value for a session without its own.
+        const own = await run(["-u", "show-environment", "-t", exactId(sessionId)]);
+        if (own.split("\n").includes(`${AGENT_FOR}=${session}`))
+          [creationId = "", madeFor = ""] = session!.split("/");
+      }
+      const byRequest = creationId === operationId;
+      if (!byRequest && creationId !== unknown && madeFor !== asked) continue;
+      if (!creationId) continue;
+      const changed =
+        (semanticId && semanticId !== agentPaneId(creationId)) || (hint && hint !== harness);
+      if (byRequest && changed)
+        throw new FleetLifecycleAuthorityError(
+          "agent_changed",
+          "The agent of this request was changed since it was made.",
+        );
+      if (changed || (dead === "1" && !byRequest)) continue;
+      const pane = { sessionId, paneId: paneId!, creationId, finished: !madeFor };
+      if (byRequest) return pane;
+      same ??= pane;
+    }
+    return same;
+  }
+
+  async #startAgent(
+    run: Run,
+    operationId: string,
+    asked: string,
+    input: FleetAgentProvisionArguments,
+    before: readonly FleetSessionFacts[],
+  ): Promise<AgentPane> {
+    const made = ["-P", "-F", "#{session_id}\t#{pane_id}"];
+    const command = truecolorShellCommand(input.command);
+    let output: string;
+    let begun = false;
+    const start = (args: readonly string[]) => {
+      begun = true;
+      return run(args);
+    };
+    try {
+      if (input.target.kind === "new-session") {
+        const cwd = await this.#canonicalDir(input.target.cwd);
+        const { sessionName } = this.#sessionIdentity(input.target.displayName, cwd);
+        if (this.#registry.list().some((workspace) => workspace.sessionName === sessionName))
+          throw new FleetLifecycleAuthorityError(
+            "workspace_conflict",
+            "The requested session already exists.",
+          );
+        output = await start([
+          "new-session",
+          "-d",
+          ...made,
+          ...TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
+          "-e",
+          `${AGENT_FOR}=${operationId}/${asked}`,
+          "-s",
+          sessionName,
+          "-c",
+          cwd,
+          command,
+        ]);
+      } else {
+        const target = input.target;
+        const session = before.find(
+          (item) => fleetSessionIdForName(item.name) === target.fleetSessionId,
+        );
+        if (!session)
+          throw new FleetLifecycleAuthorityError(
+            "session_not_found",
+            "Fleet session is no longer live.",
+          );
+        const targetPane = target.targetSemanticPaneId
+          ? session.panes.find((pane) => pane.semanticPaneId === target.targetSemanticPaneId)
+          : undefined;
+        if (target.placement !== "window" && !targetPane)
+          throw new FleetLifecycleAuthorityError(
+            "pane_not_found",
+            "Target pane is no longer live.",
+          );
+        const cwd = target.inheritTargetCwd
+          ? targetPane!.currentPath
+          : await this.#canonicalDir(target.cwd ?? session.cwd);
+        await prepareTmuxTruecolorEnvironmentAsync(run, session.name);
+        const place =
+          target.placement === "window"
+            ? ["new-window", "-t", await exactTargetAsync(run, session.name)]
+            : [
+                "split-window",
+                target.placement === "split-h" ? "-h" : "-v",
+                "-t",
+                targetPane!.runtimePaneId,
+              ];
+        const semanticPaneId = agentPaneId(operationId);
+        output = await start([
+          ...place,
+          ...made,
+          ...TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
+          "-c",
+          cwd,
+          command,
+          ...markCurrent({ creationId: operationId, asked, semanticPaneId }),
+        ]);
+      }
+    } catch (error) {
+      // Once tmux makes it, its mark says what it is for: nothing to remember here.
+      if (begun && error instanceof TmuxReadStopped)
+        throw new TmuxOutcomeUnknownError(error, "the agent was started");
+      throw tmuxUnanswered(error) ? this.#notAnswering(error) : error;
+    }
+    const [sessionId = "", paneId = ""] = output.trim().split("\t");
+    if (!/^\$\d+$/u.test(sessionId) || !/^%\d+$/u.test(paneId))
+      throw new FleetLifecycleAuthorityError(
+        "spawn_failed",
+        "tmux did not return a pane identity.",
+      );
+    return { sessionId, paneId, creationId: operationId, finished: false };
+  }
+
+  /** Each of these commands can run twice. The mark that it isn't finished goes last. */
+  async #finishAgent(
+    run: Run,
+    { sessionId, paneId, creationId }: AgentPane,
+    asked: string,
+    input: FleetAgentProvisionArguments,
+  ): Promise<void> {
+    const session = exactId(sessionId);
+    const pane = ["set-option", "-p", "-t", paneId];
+    const marks = { creationId, asked, semanticPaneId: agentPaneId(creationId) };
+    const fresh = input.target.kind === "new-session";
+    const marked = [
+      ...markCommands(marks, paneId),
+      // From here on the pane says whose it is.
+      ...(fresh ? [["set-environment", "-u", "-t", exactId(sessionId), AGENT_FOR]] : []),
+    ];
+    for (const command of [
+      marked.flatMap((mark, index) => (index ? [";", ...mark] : mark)),
+      ...(fresh
+        ? [
+            ...tmuxTruecolorEnvironmentCommands(session),
+            ["set-environment", "-t", exactId(sessionId), "TMUX_IDE", "1"],
+            adoptMarkArgv(session),
+          ]
+        : // The pane names its session by id, whatever the session is called.
+          [watchForAppArgv(paneId)]),
+      [...pane, "@agent_launch", input.command],
+      [...pane, "@agent_hint", input.harness],
+      ["select-pane", "-t", paneId, "-T", input.displayTitle],
+      ...(this.#ensureChromeUpdater ? [startUpdaterArgv()] : []),
+      ["set-option", "-p", "-u", "-t", paneId, UNFINISHED_OPTION],
+    ])
+      await run(command);
+  }
+
+  #agentUnknown(asked: string, creationId: string): void {
+    this.#unknownAgents.delete(asked);
+    this.#unknownAgents.set(asked, creationId);
+    for (const oldest of this.#unknownAgents.keys()) {
+      if (this.#unknownAgents.size <= MAX_REPLAY_OPERATIONS) break;
+      this.#unknownAgents.delete(oldest);
+    }
+  }
+  #notAnswering(error: unknown): TmuxNotAnsweringError {
+    return error instanceof TmuxNotAnsweringError ? error : new TmuxNotAnsweringError(error);
   }
 
   async #exclusive<T>(run: () => Promise<T>): Promise<T> {
@@ -621,12 +807,12 @@ export class FleetLifecycleAuthority {
       throw new FleetLifecycleAuthorityError("generation_mismatch", "Daemon generation changed.");
   }
 
-  #requireFleet(): FleetSessionFacts[] {
-    const fleet = this.#readFleet();
+  async #requireFleet(): Promise<FleetSessionFacts[]> {
+    const fleet = await this.#readFleet();
     if (fleet === null)
       throw new FleetLifecycleAuthorityError(
         "fleet_unavailable",
-        "Fleet observation is unavailable; refresh and retry.",
+        "tmux doesn't say which agents there are, so nothing was changed. Try again when tmux answers.",
       );
     return fleet;
   }
@@ -635,6 +821,7 @@ export class FleetLifecycleAuthority {
     if (!prior) return null;
     if (prior.fingerprint !== fingerprint)
       throw new FleetLifecycleAuthorityError("operation_conflict", "Operation id was reused.");
+    if (prior.result instanceof Error) throw prior.result;
     return prior.result as T;
   }
   #remember(operationId: string, fingerprint: string, result: unknown): void {
@@ -645,59 +832,100 @@ export class FleetLifecycleAuthority {
     }
     this.#operations.set(operationId, { fingerprint, result });
   }
-  #tryTmux(args: readonly string[]): void {
-    try {
-      this.#runTmux(args);
-    } catch {
-      /* pane disappearance is an ordinary race */
-    }
+  #agentGone(): FleetLifecycleAuthorityError {
+    return new FleetLifecycleAuthorityError("agent_not_found", "Agent identity is no longer live.");
   }
-  #paneStartAndPath(paneId: string): { start: string; path: string } {
+  /**
+   * Changes the pane of one agent, and remembers whether tmux may have done
+   * something. tmux checks in the same command that the pane still has the
+   * process that was listed: a command can reach it late.
+   */
+  #changing(pane: FleetPaneFacts, mutation: FleetAgentMutateArguments["mutation"]): AgentChange {
+    const { runtimePaneId: paneId, incarnation } = pane;
+    let begun = false;
+    const guarded = (commands: readonly string[][]) => [
+      ...["if-shell", "-F", "-t", paneId, `#{==:#{pane_pid},${incarnation}}`],
+      tmuxCommandLine(commands.flatMap((args, index) => (index ? [";", ...args] : args))),
+      SAY_GONE,
+    ];
+    const attempt = async (args: readonly string[]): Promise<string> => {
+      try {
+        const output = await this.#runTmux(args);
+        begun = true;
+        return output;
+      } catch (error) {
+        // Refused, tmux never heard of it.
+        if (error instanceof TmuxReadStopped) begun = true;
+        throw error;
+      }
+    };
+    const there = async (output: Promise<string>): Promise<boolean> => {
+      try {
+        return (await output).trim() !== PANE_GONE;
+      } catch (error) {
+        if (error instanceof TmuxError && error.code === "SESSION_NOT_FOUND") return false;
+        throw error;
+      }
+    };
+    return {
+      paneId,
+      run: (commands) => there(attempt(guarded(commands))),
+      respawn: (respawn) =>
+        there(
+          respawnPaneHeld(
+            (args) => (args.includes(SAY_GONE) ? attempt(args) : this.#runTmux(args)),
+            paneId,
+            guarded([respawn]),
+          ),
+        ),
+      told: (error: unknown): unknown => {
+        if (!tmuxUnanswered(error)) return error;
+        const done = { stop: "stopped", restart: "restarted", kill: "closed" }[mutation];
+        return begun
+          ? new TmuxOutcomeUnknownError(error, `the agent was ${done}`)
+          : new TmuxNotAnsweringError(error, `the agent was not ${done}`);
+      },
+    };
+  }
+  async #paneStartAndPath(pane: FleetPaneFacts): Promise<{ start: string; path: string }> {
     let output: string;
     try {
-      output = this.#runTmux([
+      output = await this.#runTmux([
         "display-message",
         "-p",
         "-t",
-        paneId,
+        pane.runtimePaneId,
         "#{pane_start_command}\t#{pane_current_path}",
       ]);
-    } catch {
-      throw new FleetLifecycleAuthorityError("agent_not_found", "Agent pane disappeared.");
+    } catch (error) {
+      if (tmuxUnanswered(error)) throw error;
+      throw this.#agentGone();
     }
     const [start = "", path = ""] = output.split("\t");
     return { start, path };
   }
-  async #stopAgent(paneId: string): Promise<void> {
-    this.#paneStartAndPath(paneId);
-    this.#tryTmux(interruptArgs(paneId));
+  async #stopAgent(change: AgentChange): Promise<void> {
+    if (!(await change.run([interruptArgs(change.paneId)]))) throw this.#agentGone();
     await sleep(INTERRUPT_TAP_GAP_MS);
-    this.#tryTmux(interruptArgs(paneId));
-    for (const args of clearAuthorityArgs(paneId)) this.#tryTmux(args);
+    // From here on a pane that closes is an agent that stopped.
+    await change.run([interruptArgs(change.paneId), ...clearAuthorityArgs(change.paneId)]);
   }
-  async #restartAgent(paneId: string, command: string): Promise<void> {
-    const live = this.#paneStartAndPath(paneId);
+  async #restartAgent(
+    change: AgentChange,
+    live: { start: string; path: string },
+    command: string,
+  ): Promise<void> {
+    const { paneId } = change;
+    let started: boolean;
     if (paneStartHostsShell(live.start)) {
-      await this.#stopAgent(paneId);
+      await this.#stopAgent(change);
       await sleep(RESTART_GRACE_MS);
-      for (const args of relaunchArgs(paneId, command)) this.#tryTmux(args);
-      return;
-    }
-    for (const args of clearAuthorityArgs(paneId)) this.#tryTmux(args);
-    await respawnPaneHeld(
-      this.#runTmux,
-      paneId,
-      respawnArgs(paneId, command, live.path || null),
-    ).catch(() => {
-      /* pane disappearance is an ordinary race */
-    });
-  }
-  async #tryKillSession(sessionName: string, run: Run): Promise<void> {
-    try {
-      await run(["kill-session", "-t", await exactTargetAsync(run, sessionName)]);
-    } catch {
-      /* best effort rollback */
-    }
+      started = await change.run(relaunchArgs(paneId, command));
+    } else
+      started =
+        (await change.run(clearAuthorityArgs(paneId))) &&
+        (await change.respawn(respawnArgs(paneId, command, live.path || null)));
+    if (!started) throw this.#agentGone();
   }
   async #canonicalDir(value: string): Promise<string> {
     if (!isAbsolute(value))

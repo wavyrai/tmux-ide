@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  prepareTmuxTruecolorEnvironment,
+  prepareTmuxTruecolorEnvironmentAsync,
   TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
   TMUX_TRUECOLOR_INTERACTIVE_SHELL_COMMAND,
   tmuxTruecolorEnvironmentCommands,
@@ -9,7 +9,7 @@ import {
 } from "./tmux-terminal-color.ts";
 
 describe("tmux terminal color authority", () => {
-  it("uses a removal tombstone instead of the invalid new-session -e removal spelling", () => {
+  it("uses a removal tombstone instead of the invalid new-session -e removal spelling", async () => {
     expect(TMUX_TRUECOLOR_ENVIRONMENT_ARGS).toEqual([
       "-e",
       "COLORTERM=truecolor",
@@ -22,8 +22,8 @@ describe("tmux terminal color authority", () => {
       ["set-environment", "-t", "=demo:", "COLORFGBG", "15;0"],
     ]);
 
-    const runTmux = vi.fn(() => "");
-    prepareTmuxTruecolorEnvironment(runTmux, "demo");
+    const runTmux = vi.fn(async () => "");
+    await prepareTmuxTruecolorEnvironmentAsync(runTmux, "demo");
     expect(runTmux.mock.calls.map(([args]) => args)).toEqual(
       tmuxTruecolorEnvironmentCommands("=demo:"),
     );

@@ -64,6 +64,23 @@ it.skipIf(spawnSync("tmux", ["-V"], { stdio: "ignore" }).status !== 0)(
       const long = ["display-message", "-p", "#{@long}".repeat(8)];
       await expect(execute(async () => run(long))).rejects.toThrow();
       expect(await execute(async () => run(long, { inventory: true }))).toHaveLength(80_000);
+      const runAsync = fence.wrapAsync(async (args) => native(args));
+      await execute(() => runAsync(["set-option", "-t", "=owned:", "@fence-proof", "async"]));
+      expect(native(["show-options", "-qv", "-t", "=owned:", "@fence-proof"])).toBe("async");
+      // Without a selected session the command goes as it is.
+      expect(await runAsync(["display-message", "-p", "-t", "=owned-other:", "#S"])).toBe(
+        "owned-other",
+      );
+      await expect(
+        execute(async () => {
+          native(["rename-session", "-t", "=owned", "moved"]);
+          native(["new-session", "-d", "-s", "owned", "sleep 300"]);
+          return await runAsync(["set-option", "-t", "=owned:", "@fence-proof", "wrong"]);
+        }),
+      ).rejects.toThrow("Selected live tmux session changed before mutation");
+      expect(native(["show-options", "-qv", "-t", "=owned:", "@fence-proof"])).toBe("");
+      native(["kill-session", "-t", "=owned"]);
+      native(["rename-session", "-t", "=moved", "owned"]);
       await expect(
         execute(async () => {
           native(["kill-session", "-t", "=owned"]);

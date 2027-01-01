@@ -11,7 +11,7 @@ import {
   type WorkspaceOpenIo,
 } from "../workspace-open.ts";
 import { TmuxReadStopped } from "../bounded-tmux-read.ts";
-import { TmuxNotAnsweringError } from "../session-creation-server.ts";
+import { TmuxNotAnsweringError } from "../tmux-unanswered.ts";
 
 const DAEMON = "20000000-0000-4000-8000-000000000002";
 const OPERATION = "10000000-0000-4000-8000-000000000001";

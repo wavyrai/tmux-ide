@@ -19,7 +19,7 @@ import {
   TmuxNotAnsweringError,
   TmuxSessionUnknownError,
   type SessionTmuxRun,
-} from "./session-creation-server.ts";
+} from "./tmux-unanswered.ts";
 
 import { resolveProjectConfigContext } from "./config-context.ts";
 import {
