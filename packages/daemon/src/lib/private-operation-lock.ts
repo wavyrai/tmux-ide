@@ -18,6 +18,12 @@ import { join } from "node:path";
 function code(error: unknown): unknown {
   return error instanceof Error && "code" in error ? error.code : undefined;
 }
+/** The `code` of the error for a lock that another owner kept for the whole wait. */
+export const LOCK_TIMED_OUT = "PRIVATE_OPERATION_LOCK_TIMED_OUT";
+const timedOut = () =>
+  Object.assign(new Error("timed out waiting for another private operation"), {
+    code: LOCK_TIMED_OUT,
+  });
 function trusted(path: string, directory: boolean) {
   const value = lstatSync(path);
   if (
@@ -121,8 +127,7 @@ export async function acquirePrivateOperationLock(
   try {
     writeFileSync(join(staging, name), `${process.pid}\n`, { flag: "wx", mode: 0o600 });
     while (true) {
-      if (attempted && Date.now() >= deadline)
-        throw new Error("timed out waiting for another private operation");
+      if (attempted && Date.now() >= deadline) throw timedOut();
       attempted = true;
       try {
         const existing = lstatSync(lock);
@@ -200,8 +205,7 @@ export async function acquirePrivateOperationLock(
       } catch (error) {
         if (code(error) !== "ENOENT") throw error;
       }
-      if (Date.now() >= deadline)
-        throw new Error("timed out waiting for another private operation");
+      if (Date.now() >= deadline) throw timedOut();
       await new Promise((resolve) =>
         setTimeout(resolve, Math.min(50, Math.max(0, deadline - Date.now()))),
       );
