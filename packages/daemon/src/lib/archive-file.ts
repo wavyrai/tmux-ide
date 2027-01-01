@@ -32,7 +32,7 @@ import {
   type ArchiveChange,
   type ArchiveEntry,
 } from "./archive-record.ts";
-import { removeLeftLocks, withArchiveLock } from "./archive-lock.ts";
+import { withArchiveLock } from "./archive-lock.ts";
 import { resolveRuntimeNamespace, runtimeOwnedPath } from "./runtime-namespace.ts";
 
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -141,8 +141,9 @@ function readSaved(path: string): Saved {
   try {
     // Not "utf8": that replaces a damaged byte, and the next write would keep the replacement.
     saved = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  } catch (error) {
-    throw damaged(path, error);
+  } catch {
+    // Without the parser's error: it quotes the file, and a command can hold a secret.
+    throw damaged(path);
   }
   if (!isObject(saved)) throw damaged(path);
   const { version } = saved;
@@ -160,11 +161,10 @@ function readSaved(path: string): Saved {
 const tooLarge = (path: string) =>
   new ArchiveError("ARCHIVE_TOO_LARGE", `The archive is too large: ${path}. It was left as it is.`);
 
-const damaged = (path: string, cause?: unknown) =>
+const damaged = (path: string) =>
   new ArchiveError(
     "ARCHIVE_DAMAGED",
     `The archive is damaged: ${path}. It was left as it is. Repair the file, or move it away to start a new one.`,
-    cause,
   );
 
 function isObject(value: unknown): value is Json {
@@ -313,7 +313,6 @@ function removeLeftovers(path: string): void {
     for (const name of readdirSync(dirname(path)))
       if (name.startsWith(start) && /^[0-9a-f-]{36}\.tmp$/u.test(name.slice(start.length)))
         unlinkSync(join(dirname(path), name));
-    removeLeftLocks(path);
   } catch {
     // They are in nobody's way; the next write tries again.
   }

@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import * as fs from "node:fs";
@@ -20,10 +20,16 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ArchiveError } from "./archive-error.ts";
 import { archivePath, changeArchive, loadArchive } from "./archive-file.ts";
 import type { ArchiveEntry } from "./archive-record.ts";
 
+vi.mock("node:child_process", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:child_process")>();
+  return { ...original, execFile: vi.fn(original.execFile) };
+});
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs")>();
   return {
@@ -175,6 +181,20 @@ describe("a file that can't be read", () => {
     );
     expect(readFileSync(path).equals(before)).toBe(true);
     expect(beside()).toEqual([]);
+  });
+
+  it("is never quoted: a command can hold a secret", async () => {
+    const command = { line: "TOKEN=abc123 ./run", exact: true };
+    const contents = JSON.stringify({ version: 1, entries: [entry({ command })] });
+    writeFileSync(path, contents.replace('"TOKEN', "TOKEN"));
+    const errors = [
+      await add(entry()).catch((error: unknown) => error),
+      await (async () => loadArchive(path))().catch((error: unknown) => error),
+    ] as ArchiveError[];
+    for (const error of errors) {
+      expect(error.code).toBe("ARCHIVE_DAMAGED");
+      expect(inspect(error) + JSON.stringify(error.toJSON())).not.toMatch(/TOKEN|abc/u);
+    }
   });
 
   it.skipIf(process.getuid?.() === 0)("no permission: never an empty archive", async () => {
@@ -550,15 +570,45 @@ describe("a lock that was left behind", () => {
     expect(() => readFileSync(path)).toThrow();
   });
 
-  it("isn't taken from an owner that came during the wait", async () => {
+  /** What `ps` answers about the owner, once; `during` runs before it answers. */
+  function psSays(start: string, during = () => {}): void {
+    vi.mocked(execFile).mockImplementationOnce(((...args: unknown[]) => {
+      during();
+      (args[3] as (error: null, stdout: string) => void)(null, `${start}\n`);
+    }) as unknown as typeof execFile);
+  }
+
+  it("isn't taken from a new owner that came while the old one was looked up", async () => {
     const pid = await stranger();
     leave(pid, 60_000);
-    const waiting = change(400);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    rmSync(`${path}.lock`, { recursive: true });
-    const owner = leave(pid, 60_000);
-    await expect(waiting).rejects.toMatchObject({ code: "ARCHIVE_BUSY" });
+    let owner = "";
+    psSays("Fri Jan  1 12:00:00 2100", () => {
+      rmSync(`${path}.lock`, { recursive: true });
+      owner = leave(pid, 0);
+    });
+    await expect(change(50)).rejects.toMatchObject({ code: "ARCHIVE_BUSY" });
     expect(readFileSync(owner, "utf8")).toBe(`${pid}\n`);
+  });
+
+  it("isn't taken from an owner whose start `ps` gives a second too late", async () => {
+    const pid = await stranger();
+    const owner = leave(pid, 0);
+    const asked = new Date("2027-01-01T12:00:00.100Z");
+    utimesSync(owner, asked, asked);
+    psSays("Fri Jan  1 12:00:01 2027");
+    await expect(change(50)).rejects.toMatchObject({ code: "ARCHIVE_BUSY" });
+    psSays("Fri Jan  1 12:00:02 2027");
+    await change(50);
+    expect(ids()).toHaveLength(1);
+  });
+
+  it("is taken over once when several daemons wait for it", { timeout: 30_000 }, async () => {
+    leave(await stranger(), 60_000);
+    const list = [0, 1, 2, 3].map(() => randomUUID());
+    const ends = await Promise.all(list.map((id) => daemon(`await add(${JSON.stringify(id)});`)));
+    expect(ends).toEqual(list.map(() => ({ code: 0, signal: null })));
+    expect(ids().sort()).toEqual(list.sort());
+    expect(beside()).toEqual([]);
   });
 
   it("isn't waited for longer by who is further back in the queue", async () => {
@@ -574,27 +624,6 @@ describe("a lock that was left behind", () => {
     writeFileSync(join(`${path}.lock`, "notes"), "");
     await expect(change(50)).rejects.toMatchObject({ code: "ARCHIVE_NOT_SAVED" });
     expect(beside()).toEqual(["archive.json.lock"]);
-  });
-
-  it("before it was taken is cleaned up after a day, and nothing else is", async () => {
-    const day = 24 * 60 * 60 * 1000;
-    const folder = (name: string, age: number, file: string | null) => {
-      mkdirSync(join(root, name));
-      if (file) writeFileSync(join(root, name, file), "1\n");
-      const then = new Date(Date.now() - age);
-      utimesSync(join(root, name), then, then);
-      return name;
-    };
-    folder(`archive.json.lock.${randomUUID()}.tmp`, day + 60_000, `owner-${randomUUID()}`);
-    folder(`archive.json.lock.${randomUUID()}.tmp`, day + 60_000, null);
-    const stay = [
-      folder(`archive.json.lock.${randomUUID()}.tmp`, day - 60_000, `owner-${randomUUID()}`),
-      folder(`archive.json.lock.${randomUUID()}.tmp`, day + 60_000, "notes"),
-      folder(`archive.json.lock.old`, day + 60_000, null),
-      folder(`project.json.lock.${randomUUID()}.tmp`, day + 60_000, null),
-    ];
-    await add(entry());
-    expect(beside().sort()).toEqual(stay.sort());
   });
 });
 

@@ -2754,8 +2754,7 @@ async function acquirePrivateOperationLock(lock, waitMs) {
     writeFileSync(join9(staging, name), `${process.pid}
 `, { flag: "wx", mode: 384 });
     while (true) {
-      if (attempted && Date.now() >= deadline)
-        throw new Error("timed out waiting for another private operation");
+      if (attempted && Date.now() >= deadline) throw timedOut();
       attempted = true;
       try {
         const existing = lstatSync8(lock);
@@ -2820,8 +2819,7 @@ async function acquirePrivateOperationLock(lock, waitMs) {
       } catch (error) {
         if (code(error) !== "ENOENT") throw error;
       }
-      if (Date.now() >= deadline)
-        throw new Error("timed out waiting for another private operation");
+      if (Date.now() >= deadline) throw timedOut();
       await new Promise(
         (resolve48) => setTimeout(resolve48, Math.min(50, Math.max(0, deadline - Date.now())))
       );
@@ -2833,9 +2831,14 @@ async function acquirePrivateOperationLock(lock, waitMs) {
     if (!published) cleanStaging(staging, name, stagingWitness, failed);
   }
 }
+var LOCK_TIMED_OUT, timedOut;
 var init_private_operation_lock = __esm({
   "packages/daemon/src/lib/private-operation-lock.ts"() {
     "use strict";
+    LOCK_TIMED_OUT = "PRIVATE_OPERATION_LOCK_TIMED_OUT";
+    timedOut = () => Object.assign(new Error("timed out waiting for another private operation"), {
+      code: LOCK_TIMED_OUT
+    });
   }
 });
 
@@ -89581,7 +89584,7 @@ var init_daemon_fleet_facts_observer = __esm({
           return null;
         }
         let done;
-        let timedOut2 = false;
+        let timedOut3 = false;
         const cancelled = new Promise((resolve48) => {
           done = () => resolve48(null);
         });
@@ -89592,7 +89595,7 @@ var init_daemon_fleet_facts_observer = __esm({
         };
         signal.addEventListener("abort", abort, { once: true });
         const timer = setTimeout(() => {
-          timedOut2 = true;
+          timedOut3 = true;
           abort();
         }, this.#options.readTimeoutMs ?? 6e3);
         timer.unref?.();
@@ -89610,7 +89613,7 @@ var init_daemon_fleet_facts_observer = __esm({
         try {
           const value2 = await Promise.race([pending, cancelled]);
           if (generation !== this.#generation || signal.aborted) return null;
-          if (value2 === null) mark2(timedOut2 ? "deadline" : "failed");
+          if (value2 === null) mark2(timedOut3 ? "deadline" : "failed");
           return value2;
         } finally {
           clearTimeout(timer);
@@ -105395,9 +105398,9 @@ async function runPluginExec(raw, deps2) {
     });
     const stdout = new Capture();
     const stderr = new Capture();
-    let timedOut2 = false;
+    let timedOut3 = false;
     const timer = setTimeout(() => {
-      timedOut2 = true;
+      timedOut3 = true;
       killGroup(child);
     }, prepared.timeoutMs);
     child.stdout?.on("data", (chunk) => stdout.add(chunk));
@@ -105418,7 +105421,7 @@ async function runPluginExec(raw, deps2) {
         signal,
         stdout: redactText(stdout.text(), secrets2),
         stderr: redactText(stderr.text(), secrets2),
-        timed_out: timedOut2,
+        timed_out: timedOut3,
         truncated: stdout.truncated || stderr.truncated
       });
     });
@@ -121759,7 +121762,7 @@ async function restore2(options = {}) {
       ].join("\n") : [
         "Your sessions may all still be there. Nothing was changed.",
         error.message,
-        ...timedOut(error) ? ["Run this again when tmux answers."] : []
+        ...timedOut2(error) ? ["Run this again when tmux answers."] : []
       ].join("\n");
     throw error;
   }
@@ -122085,7 +122088,7 @@ function reportPlan(plan, snapshot2, { json: json3, dryRun, restored, launched, 
   console.log(parts.length ? `Restored: ${parts.join("; ")}` : "Nothing to restore.");
   for (const problem of problems) console.log(`  ${problem}`);
 }
-var SAFE_SESSION_ID2, AGENT_RESUME_COMMANDS, DEFAULT_RESTORE_PREFS, liveSessions, timedOut;
+var SAFE_SESSION_ID2, AGENT_RESUME_COMMANDS, DEFAULT_RESTORE_PREFS, liveSessions, timedOut2;
 var init_restore = __esm({
   "packages/daemon/src/restore.ts"() {
     "use strict";
@@ -122115,7 +122118,7 @@ var init_restore = __esm({
     };
     DEFAULT_RESTORE_PREFS = { resumeAgents: false };
     liveSessions = () => readForRestore(["list-sessions", "-F", "#{session_name}"]).split("\n").filter(Boolean);
-    timedOut = ({ cause }) => cause instanceof TmuxError && cause.code === "TMUX_TIMEOUT";
+    timedOut2 = ({ cause }) => cause instanceof TmuxError && cause.code === "TMUX_TIMEOUT";
   }
 });
 
@@ -128010,7 +128013,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
   const timeoutMs = opts.timeoutMs ?? WAIT_DEFAULT_TIMEOUT_MS;
   const now = opts.now ?? Date.now;
   const started3 = now();
-  const timedOut2 = () => ({
+  const timedOut3 = () => ({
     ok: false,
     session,
     want,
@@ -128036,7 +128039,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
         probeTimer.unref?.();
       })
     ]);
-    if (alive === null || remaining() === 0) return timedOut2();
+    if (alive === null || remaining() === 0) return timedOut3();
     if (!alive) return null;
   } catch {
     return null;
@@ -128088,7 +128091,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
       }
       if (lastStatus === want) settle({ ok: true, session, want, status: want });
     };
-    deadlineTimer = setTimeout(() => settle({ ...timedOut2(), status: lastStatus }), remaining());
+    deadlineTimer = setTimeout(() => settle({ ...timedOut3(), status: lastStatus }), remaining());
     deadlineTimer.unref?.();
     connectTimer = setTimeout(() => settle(null), connectTimeoutMs);
     connectTimer.unref?.();

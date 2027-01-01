@@ -8,14 +8,11 @@
  */
 import { execFile } from "node:child_process";
 import { lstatSync, readdirSync, readFileSync, rmdirSync, unlinkSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import { ArchiveError } from "./archive-error.ts";
-import { acquirePrivateOperationLock } from "./private-operation-lock.ts";
+import { acquirePrivateOperationLock, LOCK_TIMED_OUT } from "./private-operation-lock.ts";
 
-const UUID = "[0-9a-f-]{36}";
-const OWNER = new RegExp(`^owner-${UUID}$`, "u");
-/** Nobody waits for the lock this long, so what is this old was left behind. */
-const LEFT_BEHIND_MS = 24 * 60 * 60 * 1000;
+const OWNER = /^owner-[0-9a-f-]{36}$/u;
 
 let last: Promise<unknown> = Promise.resolve();
 
@@ -41,22 +38,13 @@ export function withArchiveLock<T>(path: string, waitMs: number, change: () => T
 async function take(lock: string, left: () => number): Promise<() => void> {
   const before = ownerOf(lock);
   // It is this one's turn, so nothing in this process holds the lock.
-  if (before?.pid === process.pid) remove(lock, before);
+  if (before && (before.pid === process.pid || (await startedLater(before)))) remove(lock, before);
   try {
     return await acquirePrivateOperationLock(lock, left());
   } catch (error) {
-    if (!timedOut(error)) throw notTaken(lock, error);
+    if ((error as NodeJS.ErrnoException).code !== LOCK_TIMED_OUT) throw notTaken(lock, error);
   }
   const owner = ownerOf(lock);
-  // The same one for the whole wait: a write takes milliseconds.
-  if (owner && owner.name === before?.name && (await startedLater(owner))) {
-    remove(lock, owner);
-    try {
-      return await acquirePrivateOperationLock(lock, 0);
-    } catch (error) {
-      if (!timedOut(error)) throw notTaken(lock, error);
-    }
-  }
   throw new ArchiveError(
     "ARCHIVE_BUSY",
     owner
@@ -64,10 +52,6 @@ async function take(lock: string, left: () => number): Promise<() => void> {
       : `Another process is changing the archive. Nothing was changed; try again.`,
   );
 }
-
-/** The lock has no code for it. */
-const timedOut = (error: unknown) =>
-  error instanceof Error && error.message === "timed out waiting for another private operation";
 
 const notTaken = (lock: string, error: unknown) =>
   new ArchiveError(
@@ -97,7 +81,7 @@ function ownerOf(lock: string): Owner | null {
   }
 }
 
-/** A later owner's file has another name, and a folder with a file in it stays. */
+/** Only this owner's lock: a later owner's file has another name, and a folder with a file in it stays. */
 function remove(lock: string, owner: Owner): void {
   try {
     unlinkSync(join(lock, owner.name));
@@ -116,27 +100,10 @@ function startedLater({ pid, askedAt }: Owner): Promise<boolean> {
       // Without TZ it writes the system's local time, which needn't be ours.
       { timeout: 3_000, killSignal: "SIGKILL", env: { LC_ALL: "C", TZ: "UTC" } },
       (error, stdout) => {
-        // `ps` gives whole seconds, and on Linux it can be one off.
+        // `ps` gives whole seconds, and on Linux one too many at times: without the
+        // margin, an owner that had only just started would lose its lock.
         resolve(!error && Date.parse(`${stdout.trim()} UTC`) > askedAt + 1_000);
       },
     );
   });
-}
-
-/** What a process that was killed while it asked for the lock left. Only with the lock. */
-export function removeLeftLocks(path: string): void {
-  const own = new RegExp(`^${UUID}\\.tmp$`, "u");
-  const start = `${basename(path)}.lock.`;
-  for (const name of readdirSync(dirname(path))) {
-    if (!name.startsWith(start) || !own.test(name.slice(start.length))) continue;
-    const folder = join(dirname(path), name);
-    try {
-      const { mtimeMs } = lstatSync(folder);
-      if (Date.now() - mtimeMs < LEFT_BEHIND_MS) continue;
-      for (const file of readdirSync(folder)) if (OWNER.test(file)) unlinkSync(join(folder, file));
-      rmdirSync(folder);
-    } catch {
-      // It is in nobody's way; the next write tries again.
-    }
-  }
 }
