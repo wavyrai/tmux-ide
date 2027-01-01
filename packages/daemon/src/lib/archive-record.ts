@@ -18,13 +18,26 @@ export const ARCHIVE_VERSION = 1;
 
 const text = z.string().min(1);
 const folder = text.startsWith("/");
-const time = z.number().int().nonnegative();
+/** `Date.now()`: milliseconds since 1970. */
+const milliseconds = z.number().int().nonnegative();
+/** As tmux gives its times: whole seconds since 1970. */
+const seconds = z.number().int().nonnegative();
 
 /**
- * "archiving", "restoring" and "killing" mean: asked of tmux, and nobody knows
- * yet whether it happened. Only a complete list of the same server settles that.
+ * "archiving", "restoring", "killing" and "relaunching" mean: asked of tmux, and
+ * nobody knows yet whether it happened. Only a complete list of the same server
+ * settles that. "relaunching" is also what
+ * the one request sets that may start it.
  */
-const state = z.enum(["archiving", "archived", "restoring", "killing", "ended", "killed"]);
+const state = z.enum([
+  "archiving",
+  "archived",
+  "restoring",
+  "killing",
+  "ended",
+  "killed",
+  "relaunching",
+]);
 
 /** How a window was arranged. tmux fills a layout in the order of the panes. */
 const layout = z.object({
@@ -36,12 +49,18 @@ const layout = z.object({
 const entry = z.object({
   id: z.uuid(),
   state,
-  archivedAt: time,
-  /** When `state` last changed. */
-  changedAt: time,
+  /** Milliseconds. */
+  archivedAt: milliseconds,
+  /** When `state` last changed, in milliseconds. */
+  changedAt: milliseconds,
   name: text,
   /** The tmux server; its socket alone could lead to a later one. */
-  server: z.object({ socketPath: folder, pid: z.number().int().positive(), startTime: time }),
+  server: z.object({
+    socketPath: folder,
+    pid: z.number().int().positive(),
+    /** tmux's `#{start_time}`, in seconds. */
+    startTime: seconds,
+  }),
   /** `@tmux_ide_pane_id`. tmux's own `%5` comes back on the next server. */
   paneId: TerminalAttachmentSemanticPaneIdSchemaZ,
   /** Where the pane's program runs; null when tmux couldn't say. */
@@ -54,8 +73,19 @@ const entry = z.object({
       exact: z.boolean(),
     })
     .nullable(),
-  /** To make the session again when it is gone. */
-  session: z.object({ name: text, folder: folder.nullable() }),
+  /**
+   * Its session, which is also its project in the sidebar. The id and the time
+   * find it on the same server when it has another name by now; the name and
+   * the folder make it again when it is gone.
+   */
+  session: z.object({
+    /** tmux's `$3`. */
+    id: z.string().regex(/^\$\d+$/u),
+    /** tmux's `#{session_created}`, in seconds. */
+    created: seconds,
+    name: text,
+    folder: folder.nullable(),
+  }),
   /** Where the pane was; null when it was alone in its window and didn't move. */
   place: z
     .object({
