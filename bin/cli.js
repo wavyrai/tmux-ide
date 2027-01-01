@@ -103926,6 +103926,7 @@ var init_chat_panes = __esm({
         if (this.tracked.size === 0) return report3;
         const asked = [...this.tracked];
         const panes = parsePanes(await run2(LIST_ARGS));
+        if (panes.size === 0) throw new Error("tmux listed no pane at all");
         for (const [chatId, entry] of asked) {
           if (this.stopped) break;
           if (this.tracked.get(chatId) !== entry) continue;

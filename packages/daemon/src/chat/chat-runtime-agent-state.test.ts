@@ -245,7 +245,7 @@ describe("a chat's pane carries the standard agent stamp (S6)", () => {
       set("@agent_display_name", "hang please"),
       set("@agent_state", "working:1010"),
     ]);
-    b.panes = "";
+    b.panes = "%99\t0\t11\t\n";
     expect((await b.runtime.panes.tick()).closed).toEqual([b.chatId]);
     await waitFor(() => b.session.status().phase === "stopped", "the closed chat");
     b.now = 1070;
