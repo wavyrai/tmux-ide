@@ -1054,6 +1054,23 @@ describe("a wait without a limit", () => {
     ).rejects.toMatchObject({ code: "TMUX_NOT_FOUND" });
   });
 
+  it("starts no timer, so no limit of any length can end it", async () => {
+    const timers = () => process.getActiveResourcesInfo().filter((kind) => kind === "Timeout");
+    /** How many it starts, counted before anything else can run. */
+    const startedBy = async (call: (signal: AbortSignal) => Promise<unknown>) => {
+      const abort = new AbortController();
+      const before = timers().length;
+      const calling = call(abort.signal).catch(() => undefined);
+      const more = timers().length - before;
+      abort.abort();
+      await calling;
+      return more;
+    };
+    const tmux = standIn("exec sleep 5");
+    expect(await startedBy((signal) => changeTmuxAsync(tmux, ["a"], { signal }))).toBe(1);
+    expect(await startedBy((signal) => waitForTmux(tmux, ["wait-for", "a"], signal))).toBe(0);
+  });
+
   // #839: every stop of the daemon waits for this.
   it("is over at the signal, with the client gone, whatever tmux does with SIGTERM", async () => {
     const pid = join(folder, "pid");
