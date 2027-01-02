@@ -660,6 +660,7 @@ export class FleetLifecycleAuthority {
     const unfinished = unfinishedMark(asked);
     let output: string;
     let begun = false;
+    let newSession = "";
     const start = (args: readonly string[]) => {
       begun = true;
       return run(args);
@@ -669,7 +670,8 @@ export class FleetLifecycleAuthority {
         const cwd = await this.#canonicalDir(input.target.cwd);
         const { sessionName } = this.#sessionIdentity(input.target.displayName, cwd);
         if (this.#registry.list().some((workspace) => workspace.sessionName === sessionName))
-          throw this.#sessionExists();
+          throw this.#sessionExists(sessionName);
+        newSession = sessionName;
         output = await start([
           "new-session",
           "-d",
@@ -729,7 +731,12 @@ export class FleetLifecycleAuthority {
       // Once tmux makes it, its mark says what it is for: nothing to remember here.
       if (begun && error instanceof TmuxReadStopped)
         throw new TmuxOutcomeUnknownError(error, "the agent was started");
-      if (begun && /duplicate session/u.test(saidByTmux(error))) throw this.#sessionExists();
+      if (begun && /duplicate session/u.test(saidByTmux(error)))
+        // Nobody may see it in the app: an agent that wasn't finished isn't there.
+        throw this.#sessionExists(
+          newSession,
+          ` If you don't need it, end it and what runs in it with: tmux kill-session -t "=${newSession}"`,
+        );
       throw tmuxUnanswered(error) ? this.#notAnswering(error) : error;
     }
     const [sessionId = "", paneId = ""] = output.trim().split("\t");
@@ -785,10 +792,10 @@ export class FleetLifecycleAuthority {
     }
   }
 
-  #sessionExists(): FleetLifecycleAuthorityError {
+  #sessionExists(sessionName: string, orElse = ""): FleetLifecycleAuthorityError {
     return new FleetLifecycleAuthorityError(
       "workspace_conflict",
-      "The requested session already exists.",
+      `The session "${sessionName}" already exists. Use another name.${orElse}`,
     );
   }
 

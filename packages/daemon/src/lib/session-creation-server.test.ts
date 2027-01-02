@@ -111,7 +111,7 @@ describe("where a new session goes (#1089)", () => {
     expect(more.message).toContain(
       `started: lsof did not answer. Your sessions can still be there. Try again when tmux answers, or run "tmux-ide restore --dry-run" to see what you can do.`,
     );
-    expect(new TmuxNotAnsweringError(new Error("busy")).message).not.toContain("tmux-ide start");
+    expect(new TmuxNotAnsweringError(new Error("busy")).message).not.toContain("tmux-ide restore");
   });
 
   it("goes to the daemon's own server while that answers", async () => {

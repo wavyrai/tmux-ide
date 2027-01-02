@@ -26,7 +26,7 @@ import {
   FleetLifecycleAuthority,
   FleetLifecycleAuthorityError,
 } from "./fleet-lifecycle-authority.ts";
-import { TmuxError } from "@tmux-ide/tmux-bridge";
+import { classifyTmuxError, TmuxError } from "@tmux-ide/tmux-bridge";
 import { TmuxReadStopped } from "./bounded-tmux-read.ts";
 import {
   TmuxNotAnsweringError,
@@ -812,6 +812,44 @@ describe("FleetLifecycleAuthority", () => {
     expect(commands.at(-1)).toBe("kill-pane");
     const unknown = new TmuxNotAnsweringError(new Error("refused."));
     await expect(provision(() => Promise.reject(unknown))).rejects.toBe(unknown);
+  });
+
+  it("names the session that is there already, and how to end one that the app can't show", async () => {
+    const registered: Workspace[] = [];
+    let name = "";
+    const cwd = root();
+    const authority = new FleetLifecycleAuthority({
+      daemonInstanceId: GENERATION,
+      productVersion: "2.8.0",
+      startedAt: "2026-08-13T00:00:00.000Z",
+      registry: { list: () => registered } as never,
+      readFleet: async () => [],
+      runTmux: async () => "",
+      sessionServer: async () => async (args) => {
+        if (args[0] !== "new-session") return "";
+        name = args[args.indexOf("-s") + 1]!;
+        const stderr = `duplicate session: ${name}`;
+        throw classifyTmuxError(Object.assign(new Error("Command failed"), { stderr }));
+      },
+    });
+    const provision = () =>
+      authority.provisionAgent(OPERATION, GENERATION, {
+        expectedCatalogRevision: fleetCatalogRevisionForFacts([]),
+        command: "claude",
+        harness: "claude",
+        displayTitle: "Claude",
+        target: { kind: "new-session", displayName: "Review", cwd },
+      });
+    const refused = await provision().catch((error: Error) => error);
+    expect(name).toMatch(/^review-/u);
+    const exists = `The session "${name}" already exists. Use another name.`;
+    expect(refused).toMatchObject({
+      code: "workspace_conflict",
+      message: `${exists} If you don't need it, end it and what runs in it with: tmux kill-session -t "=${name}"`,
+    });
+    // The app shows this one.
+    registered.push({ sessionName: name } as Workspace);
+    await expect(provision()).rejects.toMatchObject({ message: exists });
   });
 
   it("keeps an agent's new session that the catalog found while it was made (#1238)", async () => {

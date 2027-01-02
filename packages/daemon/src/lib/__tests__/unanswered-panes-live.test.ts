@@ -411,15 +411,19 @@ describe.skipIf(!executable)("tmux that stops answering", { timeout: 120_000 }, 
     const { pane, before } = await unfinished((...args) => provision(agents(), ...args), "session");
     const was = looks(pane);
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 121_000);
+    let refused: unknown;
     try {
-      await expect(provision(agents(), "session")).rejects.toMatchObject({
-        code: "workspace_conflict",
-      });
+      refused = await provision(agents(), "session").catch((error: unknown) => error);
     } finally {
       clock.mockRestore();
     }
+    expect(refused).toMatchObject({ code: "workspace_conflict" });
     expect(newPanes(before)).toEqual([pane]);
     expect(looks(pane)).toBe(was);
+    // What the message tells the person to do ends that one.
+    const target = /tmux kill-session -t "([^"]+)"$/u.exec((refused as Error).message)![1]!;
+    tmux("kill-session", "-t", target);
+    expect(newPanes(before)).toEqual([]);
   });
 
   /** Makes one whose last mark nobody heard of, with the operation that made it. */

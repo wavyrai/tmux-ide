@@ -47089,6 +47089,7 @@ var init_fleet_lifecycle_authority = __esm({
         const unfinished = unfinishedMark(asked);
         let output;
         let begun = false;
+        let newSession2 = "";
         const start2 = (args) => {
           begun = true;
           return run2(args);
@@ -47098,7 +47099,8 @@ var init_fleet_lifecycle_authority = __esm({
             const cwd = await this.#canonicalDir(input.target.cwd);
             const { sessionName } = this.#sessionIdentity(input.target.displayName, cwd);
             if (this.#registry.list().some((workspace) => workspace.sessionName === sessionName))
-              throw this.#sessionExists();
+              throw this.#sessionExists(sessionName);
+            newSession2 = sessionName;
             output = await start2([
               "new-session",
               "-d",
@@ -47150,7 +47152,11 @@ var init_fleet_lifecycle_authority = __esm({
         } catch (error) {
           if (begun && error instanceof TmuxReadStopped)
             throw new TmuxOutcomeUnknownError(error, "the agent was started");
-          if (begun && /duplicate session/u.test(saidByTmux(error))) throw this.#sessionExists();
+          if (begun && /duplicate session/u.test(saidByTmux(error)))
+            throw this.#sessionExists(
+              newSession2,
+              ` If you don't need it, end it and what runs in it with: tmux kill-session -t "=${newSession2}"`
+            );
           throw tmuxUnanswered(error) ? this.#notAnswering(error) : error;
         }
         const [sessionId = "", paneId = ""] = output.trim().split("	");
@@ -47199,10 +47205,10 @@ var init_fleet_lifecycle_authority = __esm({
           this.#unknownAgents.delete(oldest);
         }
       }
-      #sessionExists() {
+      #sessionExists(sessionName, orElse = "") {
         return new FleetLifecycleAuthorityError(
           "workspace_conflict",
-          "The requested session already exists."
+          `The session "${sessionName}" already exists. Use another name.${orElse}`
         );
       }
       #notAnswering(error) {

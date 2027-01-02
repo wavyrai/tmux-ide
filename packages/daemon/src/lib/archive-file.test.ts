@@ -591,6 +591,14 @@ describe("a lock that was left behind", () => {
     expect(readFileSync(owner, "utf8")).toBe(`${pid}\n`);
   });
 
+  it("isn't taken when `ps` doesn't answer", async () => {
+    const pid = await stranger();
+    const owner = leave(pid, 60_000);
+    vi.mocked(runProgram).mockRejectedValueOnce(new Error("ps did not answer"));
+    await expect(change(50)).rejects.toMatchObject({ code: "ARCHIVE_BUSY" });
+    expect(readFileSync(owner, "utf8")).toBe(`${pid}\n`);
+  });
+
   it("isn't taken from an owner whose start `ps` gives a second too late", async () => {
     const pid = await stranger();
     const owner = leave(pid, 0);
