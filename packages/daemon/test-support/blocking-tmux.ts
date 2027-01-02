@@ -62,19 +62,28 @@ export function blockingTmuxUses(options: {
           ? node.importClause?.namedBindings
           : node.exportClause;
         const specifier = node.moduleSpecifier as ts.StringLiteral | undefined;
-        const target = specifier ? fileOf(file, specifier.text) : null;
+        // `export { k as h }` without a file gives a name of this one.
+        const target = specifier ? fileOf(file, specifier.text) : file;
         if (!target) continue;
+        const own = ts.isImportDeclaration(node) ? node.importClause?.name : undefined;
+        if (own) found.imports.set(own.text, [target, "default"]);
         if (!names) {
           if (ts.isExportDeclaration(node)) found.exportsAll.push(target);
         } else if (ts.isNamedImports(names) || ts.isNamedExports(names))
           for (const { name, propertyName, isTypeOnly } of names.elements) {
-            if (!isTypeOnly) found.imports.set(name.text, [target, (propertyName ?? name).text]);
+            const from = (propertyName ?? name).text;
+            if (!isTypeOnly && (target !== file || from !== name.text))
+              found.imports.set(name.text, [target, from]);
           }
         else found.imports.set(names.name.getText(tree), [target, "*"]);
       } else if (ts.isVariableStatement(node))
-        for (const each of node.declarationList.declarations) top(each.name.getText(tree), each);
-      else if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name)
-        top(node.name.text, node);
+        for (const each of node.declarationList.declarations)
+          for (const name of boundNames(each.name)) top(name, each);
+      else if (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) {
+        if (node.name) top(node.name.text, node);
+        if (node.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.DefaultKeyword))
+          top("default", node);
+      } else if (ts.isExportAssignment(node)) top("default", node);
       else if (!ts.isInterfaceDeclaration(node) && !ts.isTypeAliasDeclaration(node)) top("", node);
     }
     return found;
@@ -93,6 +102,8 @@ export function blockingTmuxUses(options: {
 
   /** Every name that is used in a node, without the names that it gives itself. */
   const names = (node: ts.Node, each: (name: ts.Identifier) => void): void => {
+    // The class after `extends` runs too, though TypeScript calls it a type.
+    if (isBaseClass(node)) return names(node.expression, each);
     if (ts.isTypeNode(node)) return;
     if (ts.isIdentifier(node)) {
       const parent = node.parent as ts.Node & { name?: ts.Node; propertyName?: ts.Node };
@@ -115,13 +126,11 @@ export function blockingTmuxUses(options: {
       ) {
         const target = fileOf(file, given.text);
         const into = ts.isAwaitExpression(child.parent) ? child.parent.parent : child.parent;
-        const taken =
-          ts.isVariableDeclaration(into) && ts.isObjectBindingPattern(into.name)
-            ? into.name.elements
-            : [null];
+        const kept = ts.isVariableDeclaration(into) ? into.name : null;
+        const taken = kept && ts.isObjectBindingPattern(kept) ? kept.elements : [null];
         for (const each of target ? taken : []) {
           const name = each ? (each.propertyName ?? each.name).getText() : "*";
-          const local = each?.name.getText() ?? "";
+          const local = each ? each.name.getText() : kept ? kept.getText() : "";
           found.push(...made(target!, name).map((symbol): [string, string] => [local, symbol]));
         }
       }
@@ -182,7 +191,10 @@ export function blockingTmuxUses(options: {
       [...imports.keys(), ...tops.keys()].filter((each) => made(file, each).some(runs)),
     );
     for (const node of tops.get(name) ?? []) {
-      for (const [local, target] of dynamic(file, node)) if (runs(target)) held.add(local);
+      const loaded = dynamic(file, node).filter(([, target]) => runs(target));
+      for (const [local] of loaded) held.add(local);
+      // `(await import(...)).call()`: no name to follow, so the import itself counts.
+      if (loaded.some(([local]) => !local)) lines.push(`${file}: ${name || "(top)"}, import()`);
       names(node, (used) => {
         if (!held.has(used.text) || isParameter(used)) return;
         const [kept, into] = receiver(used, node);
@@ -192,6 +204,23 @@ export function blockingTmuxUses(options: {
     }
   }
   return lines.sort();
+}
+
+/** The names that a declaration makes: one, or several with `{ a, b }`. */
+function boundNames(name: ts.BindingName): string[] {
+  if (ts.isIdentifier(name)) return [name.text];
+  return name.elements.flatMap((each) =>
+    ts.isOmittedExpression(each) ? [] : boundNames(each.name),
+  );
+}
+
+function isBaseClass(node: ts.Node): node is ts.ExpressionWithTypeArguments {
+  return (
+    ts.isExpressionWithTypeArguments(node) &&
+    ts.isHeritageClause(node.parent) &&
+    node.parent.token === ts.SyntaxKind.ExtendsKeyword &&
+    ts.isClassLike(node.parent.parent)
+  );
 }
 
 /** Whether a function around it has a parameter of that name. */

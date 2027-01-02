@@ -97,10 +97,41 @@ it.each([
     `import { readTmux } from "./b.ts"; const make = () => readTmux; export const start = () => { const run = make(); use(run); }`,
     ["make, readTmux", "start, run -> use"],
   ],
+  [
+    "a default import",
+    `import ask from "./b.ts"; export const start = () => ask();`,
+    ["start, ask"],
+  ],
+  [
+    "another name for its own export",
+    `import { look } from "./c.ts"; export const start = () => look();`,
+    ["/a/c.ts: own, readTmux"],
+  ],
+  [
+    "parts of an object at the top",
+    `import { readTmux } from "./b.ts"; const { look } = { look: () => readTmux() }; export const start = () => look();`,
+    ["look, readTmux"],
+  ],
+  [
+    "a class below another one",
+    `import { readTmux } from "./b.ts"; class A { look() { readTmux(); } } class B extends A {} export const start = () => new B();`,
+    ["A, readTmux"],
+  ],
+  [
+    "a whole file at the time of use",
+    `export async function start() { const b = await import("./b.ts"); b.readTmux(); }`,
+    ["start, b"],
+  ],
+  [
+    "a whole file without a name",
+    `export async function start() { (await import("./b.ts")).readTmux(); }`,
+    ["start, import()"],
+  ],
 ])("is judged right: %s", (_, source, uses) => {
   const files: Record<string, string> = {
     "/a/a.ts": source.replace("./b.ts", "@tmux-ide/tmux-bridge"),
-    "/b/index.ts": `export { readTmux, askAsync } from "./start.ts";`,
+    "/a/c.ts": `import { readTmux } from "@tmux-ide/tmux-bridge"; const own = () => readTmux(); export { own as look };`,
+    "/b/index.ts": `export { readTmux, askAsync, readTmux as default } from "./start.ts";`,
     "/b/start.ts": `import { execFile, execFileSync } from "node:child_process";
       const run = () => execFileSync("tmux");
       export const readTmux = () => run();
@@ -113,5 +144,5 @@ it.each([
     harmless: new Set(),
     read: (file) => files[file],
   });
-  expect(found).toEqual(uses.map((use) => `/a/a.ts: ${use}`));
+  expect(found).toEqual(uses.map((use) => (use.startsWith("/") ? use : `/a/a.ts: ${use}`)));
 });
