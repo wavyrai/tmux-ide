@@ -219,6 +219,16 @@ function workWhenIdle(id: string): string | null {
   // Read after the panes, so a program in a new pane can't be missed for a shell.
   const table = processTable();
   const shell = basename(lines(["show-options", "-gv", "default-shell"])[0] ?? "");
+  return workOfIdle(panes, table, shell);
+}
+
+/** {@link workWhenIdle} of `panes`, each `<pid>\t<start command>`; work that can't be read is null. */
+export function workOfIdle(
+  panes: readonly string[],
+  table: readonly string[],
+  shell: string,
+  work: (pids: readonly string[]) => string = workDone,
+): string | null {
   const idle =
     panes.length > 0 &&
     panes.every((pane) => {
@@ -227,7 +237,7 @@ function workWhenIdle(id: string): string | null {
     });
   if (!idle) return null;
   try {
-    return workDone(panes.map((pane) => pane.split("\t")[0]!));
+    return work(panes.map((pane) => pane.split("\t")[0]!));
   } catch {
     return null;
   }

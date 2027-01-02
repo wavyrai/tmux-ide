@@ -31,12 +31,16 @@ export interface AsyncRefusalProbe {
 }
 
 const LSOF_LIMIT_MS = 2_000;
+/** For a second try, when this process itself can have been too busy. It takes about 0.1 s. */
+const LSOF_AGAIN_MS = 500;
 const LSOF = "/usr/sbin/lsof";
+/** Without `-b`, one network disk that hangs makes it wait for 25 s. `-w` hides what `-b` warns of. */
+const LSOF_ARGS = ["-b", "-w", "-a"];
 const LSOF_MAX_OUTPUT = 8 * 1024 * 1024;
 /** Else it writes an accent as a code. */
 const lsofEnvironment = () => ({ ...process.env, LC_ALL: "en_US.UTF-8" });
 const lsof = (args: readonly string[]): string =>
-  execFileSync(LSOF, ["-w", "-a", ...args], {
+  execFileSync(LSOF, [...LSOF_ARGS, ...args], {
     encoding: "utf8",
     env: lsofEnvironment(),
     timeout: LSOF_LIMIT_MS,
@@ -44,9 +48,9 @@ const lsof = (args: readonly string[]): string =>
     maxBuffer: LSOF_MAX_OUTPUT,
     stdio: ["ignore", "pipe", "ignore"],
   });
-const lsofAsync = (args: readonly string[]): Promise<string> =>
-  runProgram(LSOF, ["-w", "-a", ...args], {
-    limitMs: LSOF_LIMIT_MS,
+const lsofAsync = (args: readonly string[], limitMs = LSOF_LIMIT_MS): Promise<string> =>
+  runProgram(LSOF, [...LSOF_ARGS, ...args], {
+    limitMs,
     environment: lsofEnvironment(),
     maxOutput: LSOF_MAX_OUTPUT,
   });
@@ -91,9 +95,18 @@ export const systemRefusalProbe: RefusalProbe = {
 export const asyncRefusalProbe: AsyncRefusalProbe = {
   platform: process.platform,
   listSockets: () =>
-    lsofAsync(socketsArgs()).catch((error) => {
-      throw lsofFailed(error);
-    }),
+    lsofAsync(socketsArgs())
+      .catch((error) => {
+        if ((error as ProgramError).stopped !== "limit") throw error;
+        // It can have answered in time, while this process was too busy to read it.
+        // Whatever goes wrong now, the first answer was late: that is what counts.
+        return lsofAsync(socketsArgs(), LSOF_AGAIN_MS).catch(() => {
+          throw error;
+        });
+      })
+      .catch((error) => {
+        throw lsofFailed(error);
+      }),
   folderOf: (pid) => lsofAsync(folderArgs(pid)).then(folderIn, () => null),
   pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
@@ -271,12 +284,12 @@ export function deletedMessage(
 ): string {
   if ("unclear" in holder)
     return [
-      `The socket file ${path} is gone, and it isn't clear whether a server still runs there: ${holder.unclear}.`,
+      `There is no socket file at ${path}, and it isn't clear whether a server still runs there: ${holder.unclear}.`,
       "Run this command again: that can be enough. If it isn't:",
       `  See whether a tmux server runs: ${LIST_TMUX}`,
       `  ${WHICH_SERVER}`,
       "  Let each server open its socket: kill -CONT <pid>; kill -USR1 <pid>",
-      `  Only if the file is still gone: ${quoted(executable)} -S ${quoted(path)} new-session -d -s _tmux-ide-upgrade sleep 600`,
+      `  Only if there is still no file: ${quoted(executable)} -S ${quoted(path)} new-session -d -s _tmux-ide-upgrade sleep 600`,
       "Then run this command again. If you start one while the old one runs, your sessions run twice.",
     ].join("\n");
   const { pid, program } = holder;

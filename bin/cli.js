@@ -501,12 +501,12 @@ function* holderIn(probe, path, isSame) {
 function deletedMessage(path, holder, executable) {
   if ("unclear" in holder)
     return [
-      `The socket file ${path} is gone, and it isn't clear whether a server still runs there: ${holder.unclear}.`,
+      `There is no socket file at ${path}, and it isn't clear whether a server still runs there: ${holder.unclear}.`,
       "Run this command again: that can be enough. If it isn't:",
       `  See whether a tmux server runs: ${LIST_TMUX}`,
       `  ${WHICH_SERVER}`,
       "  Let each server open its socket: kill -CONT <pid>; kill -USR1 <pid>",
-      `  Only if the file is still gone: ${quoted(executable)} -S ${quoted(path)} new-session -d -s _tmux-ide-upgrade sleep 600`,
+      `  Only if there is still no file: ${quoted(executable)} -S ${quoted(path)} new-session -d -s _tmux-ide-upgrade sleep 600`,
       "Then run this command again. If you start one while the old one runs, your sessions run twice."
     ].join("\n");
   const { pid, program } = holder;
@@ -544,17 +544,19 @@ function refusalMessage(path, holder) {
     "Then run this command again."
   ].join("\n");
 }
-var LSOF_LIMIT_MS, LSOF, LSOF_MAX_OUTPUT, lsofEnvironment, lsof, lsofAsync, socketsArgs, folderArgs, folderIn, systemRefusalProbe, asyncRefusalProbe, fileAt, CONTROL, UNREADABLE, socketHolder, inRealFolder, CODES, quoted, LIST_TMUX, WHICH_SERVER;
+var LSOF_LIMIT_MS, LSOF_AGAIN_MS, LSOF, LSOF_ARGS, LSOF_MAX_OUTPUT, lsofEnvironment, lsof, lsofAsync, socketsArgs, folderArgs, folderIn, systemRefusalProbe, asyncRefusalProbe, fileAt, CONTROL, UNREADABLE, socketHolder, inRealFolder, CODES, quoted, LIST_TMUX, WHICH_SERVER;
 var init_refused_socket = __esm({
   "packages/tmux-bridge/src/refused-socket.ts"() {
     "use strict";
     init_run_program();
     init_steps();
     LSOF_LIMIT_MS = 2e3;
+    LSOF_AGAIN_MS = 500;
     LSOF = "/usr/sbin/lsof";
+    LSOF_ARGS = ["-b", "-w", "-a"];
     LSOF_MAX_OUTPUT = 8 * 1024 * 1024;
     lsofEnvironment = () => ({ ...process.env, LC_ALL: "en_US.UTF-8" });
-    lsof = (args) => execFileSync2(LSOF, ["-w", "-a", ...args], {
+    lsof = (args) => execFileSync2(LSOF, [...LSOF_ARGS, ...args], {
       encoding: "utf8",
       env: lsofEnvironment(),
       timeout: LSOF_LIMIT_MS,
@@ -562,8 +564,8 @@ var init_refused_socket = __esm({
       maxBuffer: LSOF_MAX_OUTPUT,
       stdio: ["ignore", "pipe", "ignore"]
     });
-    lsofAsync = (args) => runProgram(LSOF, ["-w", "-a", ...args], {
-      limitMs: LSOF_LIMIT_MS,
+    lsofAsync = (args, limitMs = LSOF_LIMIT_MS) => runProgram(LSOF, [...LSOF_ARGS, ...args], {
+      limitMs,
       environment: lsofEnvironment(),
       maxOutput: LSOF_MAX_OUTPUT
     });
@@ -591,6 +593,11 @@ var init_refused_socket = __esm({
     asyncRefusalProbe = {
       platform: process.platform,
       listSockets: () => lsofAsync(socketsArgs()).catch((error) => {
+        if (error.stopped !== "limit") throw error;
+        return lsofAsync(socketsArgs(), LSOF_AGAIN_MS).catch(() => {
+          throw error;
+        });
+      }).catch((error) => {
         throw lsofFailed(error);
       }),
       folderOf: (pid) => lsofAsync(folderArgs(pid)).then(folderIn, () => null),
@@ -27412,11 +27419,12 @@ var init_tmux_unanswered = __esm({
     ]);
     TmuxNotAnsweringError = class extends Error {
       constructor(cause, nothing = "nothing was started") {
-        const [why = ""] = String(cause.message).split("\n");
+        const [why = "", ...advice2] = String(cause.message).split("\n");
         const unsaid = !why || NO_REASON.has(why) || cause instanceof TmuxReadStopped;
         const reason3 = unsaid ? "" : `: ${why.replace(/\.$/u, "")}`;
+        const more = advice2.length ? `, or run "tmux-ide restore --dry-run" to see what you can do` : "";
         super(
-          `tmux does not answer, so ${nothing}${reason3}. Your sessions can still be there. Try again when tmux answers.`,
+          `tmux does not answer, so ${nothing}${reason3}. Your sessions can still be there. Try again when tmux answers${more}.`,
           { cause }
         );
         this.name = "TmuxNotAnsweringError";
@@ -121730,13 +121738,16 @@ function workWhenIdle(id2) {
   ]);
   const table2 = processTable();
   const shell = basename31(lines(["show-options", "-gv", "default-shell"])[0] ?? "");
+  return workOfIdle(panes, table2, shell);
+}
+function workOfIdle(panes, table2, shell, work = workDone) {
   const idle = panes.length > 0 && panes.every((pane) => {
     const [pid = "", ...start2] = pane.split("	");
     return start2.join("") === "" && waitsAtPrompt(table2, pid, shell);
   });
   if (!idle) return null;
   try {
-    return workDone(panes.map((pane) => pane.split("	")[0]));
+    return work(panes.map((pane) => pane.split("	")[0]));
   } catch {
     return null;
   }
