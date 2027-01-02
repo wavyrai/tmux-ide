@@ -7,7 +7,9 @@ import { startsPlaceholder } from "./__fixtures__/fake-chat-tmux.js";
 import type { TmuxRun } from "./chat-panes.js";
 import {
   bench,
+  chatOption,
   hasTmux,
+  paneFacts,
   paneProcesses,
   paneRuns,
   useChatBenchHooks,
@@ -1032,7 +1034,7 @@ describe
       const run = runtime["server"].current!.run;
       // The placeholder exits at once and its pid is never read: the pane is dead.
       (runtime["server"].current as { run: TmuxRun }).run = async (args) => {
-        if (startsPlaceholder(args)) {
+        if (startsPlaceholder(args) && args.some((arg) => arg.includes("chat #{session_id}"))) {
           await run(["set-option", "-p", "-t", pane, "remain-on-exit", "on"]);
           await run(["respawn-pane", "-k", "-t", pane, "true"]);
           return "";
