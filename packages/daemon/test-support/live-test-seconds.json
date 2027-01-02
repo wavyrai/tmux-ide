@@ -30,6 +30,7 @@
   "src/lib/no-answer-commands-live.test.ts": 213,
   "src/lib/old-tmux-on-path-live.test.ts": 10,
   "src/lib/pane-actions-live.test.ts": 48,
+  "src/lib/pane-archive-live.test.ts": 10,
   "src/lib/pane-io-live.test.ts": 25,
   "src/lib/pane-read-mark-live.test.ts": 25,
   "src/lib/respawn-pane-held-live.test.ts": 43,

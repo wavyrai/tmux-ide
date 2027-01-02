@@ -43,7 +43,8 @@ const state = z.enum([
 const layout = z.object({
   layout: text,
   panes: z.array(TerminalAttachmentSemanticPaneIdSchemaZ).min(2),
-  zoomed: z.boolean(),
+  /** The pane that filled the window. */
+  zoomed: TerminalAttachmentSemanticPaneIdSchemaZ.nullable(),
 });
 
 const entry = z.object({

@@ -67,8 +67,8 @@ function entry(fields: Partial<ArchiveEntry> = {}): ArchiveEntry {
     place: {
       windowId: "window.1",
       layouts: [
-        { layout: "aaaa,1", panes: ["pane.1", "pane.2"], zoomed: false },
-        { layout: "bbbb,2", panes: ["pane.1", "pane.3"], zoomed: true },
+        { layout: "aaaa,1", panes: ["pane.1", "pane.2"], zoomed: null },
+        { layout: "bbbb,2", panes: ["pane.1", "pane.3"], zoomed: "pane.3" },
       ],
     },
     agent: null,
@@ -263,7 +263,7 @@ describe("what a later version added", () => {
               windowId: "window.2",
               layouts: [
                 one.place!.layouts[1]!,
-                { layout: "cccc,3", panes: ["pane.1", "pane.4"], zoomed: false },
+                { layout: "cccc,3", panes: ["pane.1", "pane.4"], zoomed: null },
               ],
             },
           },
@@ -280,7 +280,7 @@ describe("what a later version added", () => {
           side: "left",
           layouts: [
             { ...one.place!.layouts[1], size: 1 },
-            { layout: "cccc,3", panes: ["pane.1", "pane.4"], zoomed: false },
+            { layout: "cccc,3", panes: ["pane.1", "pane.4"], zoomed: null },
           ],
         },
       }),
