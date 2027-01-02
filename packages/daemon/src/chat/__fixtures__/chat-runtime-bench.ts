@@ -76,6 +76,7 @@ export interface Bench {
       | "stoppedChild"
       | "runAsync"
       | "shellChildren"
+      | "workDone"
     >,
   ) => Promise<ChatRuntime>;
 }
