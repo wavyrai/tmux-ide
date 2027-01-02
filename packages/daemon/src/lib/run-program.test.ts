@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
 import { runProgram } from "@tmux-ide/tmux-bridge";
 
@@ -41,3 +42,24 @@ it("stops on a signal, also one that came before", async () => {
     stopped: "cancelled",
   });
 });
+
+// Both come before its end is seen.
+it("names the first reason when it is cancelled just before its limit", async () => {
+  const stop = new AbortController();
+  const asked = shell("sleep 30", { limitMs: 200, signal: stop.signal });
+  setImmediate(() => {
+    stop.abort();
+    busy(400);
+  });
+  await expect(asked).rejects.toMatchObject({ stopped: "cancelled" });
+});
+
+it("doesn't keep its process running until the limit", () => {
+  const helper = new URL("../../../tmux-bridge/src/run-program.ts", import.meta.url).href;
+  const script = `import { runProgram } from ${JSON.stringify(helper)};
+    console.log(await runProgram("/bin/echo", ["done"], { limitMs: 60_000 }));`;
+  const own = { encoding: "utf8", timeout: 20_000 } as const;
+  expect(execFileSync(process.execPath, ["--input-type=module", "-e", script], own)).toBe(
+    "done\n\n",
+  );
+}, 30_000);
