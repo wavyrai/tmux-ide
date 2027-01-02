@@ -231,7 +231,6 @@ describe("a tmux call with a time limit", () => {
  */
 const NODE_LIMITS: readonly string[] = [
   "packages/daemon/src/chat/claude-agent-command.ts: runVersion, path",
-  'packages/daemon/src/lib/archive-lock.ts: startedLater, "/bin/ps"',
   "packages/daemon/src/lib/daemon-service-manager.ts: runCommand, file",
   "packages/daemon/src/lib/development-build-manager.ts: command, executable",
   'packages/daemon/src/lib/development-container.ts: developmentContainer, "/usr/bin/ssh-keygen"',
