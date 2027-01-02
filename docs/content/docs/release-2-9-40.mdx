@@ -1,0 +1,59 @@
+---
+title: tmux-ide 2.9.40
+metaTitle: "What's new in 2.9.40"
+description: "A slow tmux no longer holds up everybody, and a chat never ends what you run in its terminal."
+---
+
+`2.9.40` finishes what 2.9.39 started. The background service no longer stands still for everybody
+while it makes or closes something in a tmux that is slow or paused. It also fixes two ways in which
+tmux-ide could lose work of yours. There is no new Mac app: 0.1.31 works with this version.
+
+## A slow tmux no longer holds up everybody
+
+Making a session, opening a folder, starting or stopping an agent, starting a chat, making or
+closing a terminal and resizing a split could each hold up every connected app for a moment. With a
+paused tmux that took 5 seconds or longer. Now only the app that asked waits.
+
+When tmux falls silent halfway, tmux-ide says that nobody knows whether the change was made, and
+doesn't repeat it by itself. Ask for the same session, folder, agent or chat again, and you get the
+one that is there.
+
+## Your work in a terminal is safe
+
+- **A chat never ends what you run.** If you start something in a terminal while a chat is about to
+  take it over, or a script is between two steps there, the chat leaves that terminal alone.
+- **A late answer no longer counts as an empty one.** When the computer was very busy, an answer of
+  tmux that came too late could look like "no terminals". The background service then closed every
+  chat.
+- **Restore leaves running work alone.** `tmux-ide restore` no longer takes a session with a fast
+  loop in it for an empty one.
+
+## Also fixed
+
+- A terminal view that is cut off no longer leaves a tmux process behind. Enough of these could keep
+  new terminals from opening on a Mac.
+- tmux-ide recognizes a tmux server when the path of its socket has an accent.
+- When a tmux hook of yours stops a chat from starting, nothing of that chat stays behind.
+- When the name for a new agent is taken, the message names that session and says what you can do.
+
+## Known limits
+
+- Taking over a terminal for a chat takes about 1.3 seconds. What you typed there without pressing
+  Enter is lost.
+- A chat can still take a terminal in which a script does nothing but wait for input.
+- After a lost answer, a second click on "New terminal" can leave one empty terminal too many.
+- When tmux falls silent while a new agent's session is made, and you don't ask for it again within
+  two minutes, its name stays taken. The message gives the command that ends it.
+- When the background service stops while tmux is paused, a terminal view or a chat's terminal can
+  stay behind. The next start removes the views; close the chat's terminal yourself.
+- When macOS doesn't say which program has tmux's socket, no first session is started. The message
+  says what to do.
+
+## Updating
+
+Update with `tmux-ide update` or rerun the installer, on each machine that runs
+tmux. A running older daemon restarts on 2.9.40 by itself; your tmux sessions
+keep running.
+
+Full list of changes:
+[CHANGELOG.md](https://github.com/wavyrai/tmux-ide/blob/main/CHANGELOG.md).

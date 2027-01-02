@@ -2,10 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 2.9.40
 
 App and CLI:
 
+- When the computer is very busy, the daemon no longer takes an answer of tmux that came too late for an empty one (#1198). After a short freeze, the list of panes could look empty, and the daemon then closed every chat. The same holds for late answers of `ps`, `lsof` and `git`: a chat could take a pane with a paused editor in it, and a second tmux server could start beside the first.
+- A chat no longer takes a pane, and `tmux-ide restore` no longer ends a session, in which a loop of short commands runs (#1198). Between two rounds such a shell looks as if it waits at its prompt.
+- When macOS doesn't say in time which program has the socket of tmux, no new server is started, also when the socket file is gone (#1198). The message names the command that says what to do.
+- When the system can't start tmux, the message says why, such as a file for another processor (#1198).
 - The background service recognizes your tmux server when the path of its socket has an accent, such as `/tmp/wörk/tmux.sock`, and the service runs without a UTF-8 locale. Until now it called that server offline. It also notices when such a server is replaced; that failed in every locale.
 - When tmux doesn't say its version, `tmux-ide doctor` names the program and gives the reason in plain words, not `spawnSync … ETIMEDOUT` (#1198). A tmux that doesn't react to the request to stop no longer holds up doctor, the start of the background service or `servers upgrade` at that question.
 - On macOS, a command takes the tmux on your PATH also while the server is too busy to answer (#1198). It took that server for a dead one, and used the tmux that comes with tmux-ide.
