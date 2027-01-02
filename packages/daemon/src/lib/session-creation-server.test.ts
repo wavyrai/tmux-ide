@@ -39,9 +39,9 @@ async function reached(
   return runners.find((runner) => runner.mock.calls.some(([args]) => args === command));
 }
 
-describe("the runner of a new session", () => {
-  const failure = (stderr: string) => Object.assign(new Error("Command failed"), { stderr });
+const failure = (stderr: string) => Object.assign(new Error("Command failed"), { stderr });
 
+describe("the runner of a new session", () => {
   it("fails with the reasons that the blocking one gives", async () => {
     const run = sessionTmuxRun(async ([why]) => Promise.reject(failure(why!)));
     await expect(run(["can't find session: x"])).rejects.toMatchObject({
@@ -168,6 +168,28 @@ describe("where a new session goes (#1089)", () => {
     });
     await expect(r.server.runner()).rejects.toBeInstanceOf(TmuxNotAnsweringError);
     expect(r.state.waits).toBe(0);
+  });
+
+  it.each([
+    ["on its socket", false],
+    ["why its own server is silent", true],
+  ])("looks no further %s once the daemon stops (#1238)", async (_, own) => {
+    for (const when of ["before", "meanwhile"]) {
+      const stop = new AbortController();
+      const r = rig(named, stop.signal);
+      if (own) r.use();
+      r.answer.mockRejectedValue(new Error("/x (No such file or directory)"));
+      // Who has a socket without its file can take long to find out.
+      r.ask.mockImplementation(() => new Promise(() => {}));
+      if (when === "before") stop.abort();
+      const refused = expect(r.server.runner()).rejects.toBeInstanceOf(TmuxNotAnsweringError);
+      if (when === "meanwhile") {
+        await vi.waitFor(() => expect(r.ask).toHaveBeenCalledOnce());
+        stop.abort();
+      }
+      await refused;
+      expect(r.made).not.toHaveBeenCalled();
+    }
   });
 
   it("goes past a server whose number another process has (#1124)", async () => {
