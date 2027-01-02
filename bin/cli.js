@@ -82810,6 +82810,7 @@ var init_pty_tmux_attachment_launcher = __esm({
         } catch {
         }
         try {
+          state.process.resume();
           state.process.kill("SIGTERM");
         } catch {
         }

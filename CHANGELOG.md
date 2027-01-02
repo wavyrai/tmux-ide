@@ -13,6 +13,7 @@ App and CLI:
 - Starting, stopping, restarting or closing an agent, and making a new pane, no longer make the daemon stand still for everybody either (#1238). When tmux doesn't answer, nothing is done, and the answer says so. When tmux falls silent halfway, the answer is that nobody knows whether it was done, and the daemon doesn't do it again by itself. Ask for the same agent or pane again, and you get the one that is there, finished, not a second one. One that you changed meanwhile stays as it is.
 - A new pane beside another one no longer puts its marks on the wrong pane (#1238). When you last used another window, tmux-ide marked a pane there, also in another session. When the split then failed halfway, it could take that pane for its own and close it.
 - Opening or closing a terminal the older way, resizing a split, and taking in another tmux server no longer make the daemon stand still for everybody while tmux doesn't answer (#1238). Stopping the daemon no longer waits long for that tmux; the next start removes a view that is left.
+- A client of the older kind of terminal that is cut off no longer leaves a tmux process and a terminal behind in the daemon (#1238). On macOS, which has 511 terminals, enough of these can keep new panes from opening.
 
 ## 2.9.39
 

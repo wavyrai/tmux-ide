@@ -222,6 +222,28 @@ describe.skipIf(!found).sequential.each([
       handle = await startEmbeddedDaemon({ localBypassToken: token, silent: true });
       expect(sessions()).toEqual(["work"]);
     });
+
+    // No frozen tmux here: each one left behind would keep a terminal of the Mac's 511.
+    it.skipIf(full)("leaves no tmux behind when its client is cut off", async () => {
+      const programs = () =>
+        spawnSync("ps", ["-axo", "pid=,ppid=,stat=,command="], { encoding: "utf8" })
+          .stdout.split("\n")
+          .map((line) => line.trim())
+          .filter((line) => line.split(/\s+/u)[1] === String(process.pid) && /tmux/u.test(line))
+          .map((line) => line.split(/\s+/u)[0]!);
+      const before = new Set(programs());
+      for (let each = 0; each < 8; each += 1) {
+        const { client, attach } = await terminal();
+        expect(await attach()).toBe("ready");
+        await pause(300);
+        client.terminate();
+      }
+      await vi.waitFor(() => expect(sessions()).toEqual(["work"]), { timeout: 10_000 });
+      await vi.waitFor(
+        () => expect(programs().filter((program) => !before.has(program))).toEqual([]),
+        { timeout: 5_000, interval: 100 },
+      );
+    });
   });
 
   it("another server's owner gives up, and at once when the daemon stops", async () => {

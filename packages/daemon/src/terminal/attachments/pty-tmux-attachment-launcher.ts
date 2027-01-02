@@ -752,6 +752,9 @@ export class PtyTmuxAttachmentLauncher implements TmuxAttachmentClientTransport 
       // Input authority is already irreversibly retired by closed state.
     }
     try {
+      // While it is paused, nobody reads its last output. tmux then can't end, and
+      // keeps its terminal.
+      state.process.resume();
       state.process.kill("SIGTERM");
     } catch {
       // The client already exited. The tmux view and durable source remain.
