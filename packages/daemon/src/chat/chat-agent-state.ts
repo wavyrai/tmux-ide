@@ -1,5 +1,5 @@
 import { DEFAULT_TITLE, type ChatPhase } from "./chat-model.js";
-import type { TmuxRunAsync } from "./chat-panes.js";
+import type { TmuxRun } from "./chat-panes.js";
 import { shellEscape } from "../lib/shell.ts";
 import { nextRisingNumber, risingNumberFormat } from "../lib/tmux-rising-number.ts";
 
@@ -83,7 +83,7 @@ export function chatAgentStamp(facts: ChatAgentFacts): ChatAgentStamp {
 }
 
 export interface ChatAgentStamperOptions {
-  readonly run: TmuxRunAsync;
+  readonly run: TmuxRun;
   readonly pane: string;
   readonly facts: () => ChatAgentFacts;
   /** Calls the listener after each change of the chat; returns the unsubscribe. */

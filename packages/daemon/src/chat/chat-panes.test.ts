@@ -1,4 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TmuxError } from "@tmux-ide/tmux-bridge";
+import { TmuxReadStopped } from "../lib/bounded-tmux-read.ts";
+import { TmuxOutcomeUnknownError } from "../lib/tmux-unanswered.ts";
+import { chatPaneAnswer } from "./__fixtures__/fake-chat-tmux.ts";
 import type { ChatId } from "./chat-model.ts";
 import { formatChatOption } from "../terminal/protocol/chat-option.ts";
 import { ChatPaneWatcher, createChatPane, type TmuxRun } from "./chat-panes.ts";
@@ -9,7 +13,7 @@ const COMMAND = ["/usr/bin/node", "/opt/cli.js", "chat", CHAT] as const;
 
 function recorder(answers: Record<string, string | Error> = {}) {
   const calls: string[][] = [];
-  const run: TmuxRun = (args) => {
+  const run: TmuxRun = async (args) => {
     calls.push([...args]);
     const answer = answers[args[0]!];
     if (answer instanceof Error) throw answer;
@@ -39,131 +43,144 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const MARKS = (pane: string) =>
+  [
+    `'set-option' '-p' ${pane}'remain-on-exit' 'on' ;`,
+    `'set-option' '-F' '-p' ${pane}'@tmux_ide_chat'`,
+    `'${stampFor(CHAT, 4242).replace("4242", "#{?pane_pid,#{pane_pid},1}")}' ;`,
+    `'set-option' '-p' ${pane}'@tmux_ide_pane_id' 'pane.new' ;`,
+    `'display-message' '-p' ${pane}'chat #{session_id} #{window_id} #{pane_id} #{?pane_dead,dead,#{pane_pid}}'`,
+  ].join(" ");
+const RUNS_CHAT = `#{m:*${CHAT}*,#{pane_start_command}}`;
+
 describe("createChatPane", () => {
-  it("splits with direct exec, sets remain-on-exit, then stamps the pid", () => {
-    const { calls, run } = recorder({ "split-window": "$1\t@2\t%7\n", "respawn-pane": "4242\n" });
-    const result = createChatPane({
-      run,
-      chatId: CHAT,
-      harness: "claude-code",
-      target: { session: "$1", window: "@2", sourcePane: "%3" },
-      split: "down",
-      size: 40,
-      cwd: "/work",
-      env: { TMUX_IDE_CHAT: "1", PATH: "/usr/bin" },
-      command: COMMAND,
-    });
+  const split = { session: "$1", window: "@2", sourcePane: "%3" };
+  const here = { session: "$1", window: "@2", pane: "%3", pid: "99", inPlace: true as const };
+  const base = {
+    chatId: CHAT,
+    harness: "claude-code" as const,
+    target: split,
+    cwd: "/work",
+    env: { TMUX_IDE_CHAT: "1", PATH: "/usr/bin" },
+    command: COMMAND,
+    semanticPaneId: "pane.new",
+  };
+  const LAUNCH = ["-c", "/work", "-e", "TMUX_IDE_CHAT=1", "-e", "PATH=/usr/bin", ...COMMAND];
+  const FIND = ["list-panes", "-a", "-F", `#{?${RUNS_CHAT},#{pane_id},-}`];
+  const silence = new TmuxReadStopped("tmux took too long");
+  const refused = new TmuxError("refused", "TMUX_UNAVAILABLE");
+
+  it("splits with direct exec and marks the new pane, in one command line", async () => {
+    const { calls, run } = recorder({ "split-window": chatPaneAnswer("%7", 4242) });
+    const result = await createChatPane({ ...base, run, split: "down", size: 40 });
     expect(result).toEqual({ pane: "%7", session: "$1", window: "@2", pid: 4242 });
     expect(calls).toEqual([
       [
-        "split-window",
-        "-v",
-        "-t",
-        "$1:@2.%3",
-        "-l",
-        "40%",
-        "-P",
-        "-F",
-        "#{session_id}\t#{window_id}\t#{pane_id}",
-        "-c",
-        "/work",
-        "/bin/sleep",
-        "2147483647",
+        ...["split-window", "-v", "-t", "$1:@2.%3", "-l", "40%", ...LAUNCH, ";"],
+        ...["if-shell", "-F", RUNS_CHAT, MARKS("")],
       ],
-      // remain-on-exit before the placeholder runs: one that exits at once keeps its pane.
-      ["set-option", "-p", "-t", "%7", "remain-on-exit", "on"],
-      [
-        "respawn-pane",
-        "-k",
-        "-t",
-        "%7",
-        "-c",
-        "/work",
-        "-e",
-        "TMUX_IDE_CHAT=1",
-        "-e",
-        "PATH=/usr/bin",
-        ...COMMAND,
-        ";",
-        "display-message",
-        "-p",
-        "-t",
-        "%7",
-        "#{pane_pid}",
-      ],
-      ["set-option", "-p", "-t", "%7", "@tmux_ide_chat", stampFor(CHAT, 4242)],
     ]);
   });
 
-  it("opens a new window named Chat", () => {
-    const { calls, run } = recorder({ "new-window": "$1\t@9\t%8", "respawn-pane": "77" });
-    createChatPane({
-      run,
-      chatId: CHAT,
-      harness: "custom",
-      target: { session: "$1", newWindow: true },
-      cwd: "/work",
-      env: {},
-      command: COMMAND,
-    });
+  it("opens a new window named Chat", async () => {
+    const { calls, run } = recorder({ "new-window": chatPaneAnswer("%8", 77) });
+    await createChatPane({ ...base, run, target: { session: "$1", newWindow: true } });
     expect(calls[0]!.slice(0, 5)).toEqual(["new-window", "-t", "$1:", "-n", "Chat"]);
   });
 
-  it("refuses a readback that is not the created pane, and stamps nothing", () => {
-    for (const readback of ["", "$2\t@2\t%7", "$1\t@2\t7", "$1\t2\t%7", "$1\t@2"]) {
-      const { calls, run } = recorder({ "split-window": readback });
-      expect(() =>
-        createChatPane({
-          run,
-          chatId: CHAT,
-          harness: "claude-code",
-          target: { session: "$1", window: "@2", sourcePane: "%3" },
-          cwd: "/work",
-          env: {},
-          command: COMMAND,
-        }),
-      ).toThrow(/did not return the created chat pane/u);
-      expect(calls).toHaveLength(1);
-    }
-  });
-
-  it("closes the pane and stamps nothing when tmux reports no placeholder pid", () => {
-    for (const pid of ["", "0", "x"]) {
-      const { calls, run } = recorder({ "split-window": "$1\t@2\t%7", "respawn-pane": pid });
-      expect(() =>
-        createChatPane({
-          run,
-          chatId: CHAT,
-          harness: "claude-code",
-          target: { session: "$1", window: "@2", sourcePane: "%3" },
-          cwd: "/work",
-          env: {},
-          command: COMMAND,
-        }),
-      ).toThrow(/did not start the chat placeholder/u);
-      expect(calls.at(-1)).toEqual(["kill-pane", "-t", "%7"]);
-      expect(calls.some((call) => call.includes("@tmux_ide_chat"))).toBe(false);
-    }
-  });
-
-  it("refuses a command tmux would hand to the shell, and bad env or cwd", () => {
-    const base = {
-      run: recorder().run,
-      chatId: CHAT,
-      harness: "claude-code" as const,
-      target: { session: "$1", newWindow: true as const },
-      cwd: "/work",
-      env: {},
-      command: COMMAND,
-    };
-    expect(() => createChatPane({ ...base, command: ["node chat"] })).toThrow(/executable/u);
-    expect(() => createChatPane({ ...base, command: [] })).toThrow(/executable/u);
-    expect(() => createChatPane({ ...base, command: ["node", "-e", "run();"] })).toThrow(
-      /executable/u,
+  it("takes a pane over only while its process is the one that was looked at", async () => {
+    const { calls, run } = recorder({ "if-shell": chatPaneAnswer("%3", 4242) });
+    expect(await createChatPane({ ...base, run, target: here })).toMatchObject({ pid: 4242 });
+    const launch = LAUNCH.map((word) => `'${word}'`).join(" ");
+    expect(calls).toEqual([
+      [
+        ...["if-shell", "-F", "-t", "%3", "#{==:#{pane_pid}#{@tmux_ide_chat},99}"],
+        "'set-option' '-p' '-t' '%3' 'remain-on-exit' 'on' ; " +
+          `'respawn-pane' '-k' '-t' '%3' ${launch} ; ${MARKS("'-t' '%3' ")}`,
+        "'display-message' '-p' 'chat-pane-changed'",
+      ],
+    ]);
+    const changed = recorder({ "if-shell": "chat-pane-changed\n" });
+    await expect(createChatPane({ ...base, run: changed.run, target: here })).rejects.toThrow(
+      "The pane changed while the chat started, so it was left alone.",
     );
-    expect(() => createChatPane({ ...base, env: { "A=B": "x" } })).toThrow(/environment/u);
-    expect(() => createChatPane({ ...base, cwd: "work" })).toThrow(/absolute/u);
-    expect(() => createChatPane({ ...base, size: 0 })).toThrow(/percentage/u);
+    expect(changed.calls).toHaveLength(1);
+  });
+
+  it("gives a dead pane no pid", async () => {
+    const { run } = recorder({ "split-window": chatPaneAnswer("%7", "dead") });
+    expect(await createChatPane({ ...base, run })).toMatchObject({ pane: "%7", pid: null });
+  });
+
+  it.each([
+    ["says nothing about it", ""],
+    ["answers something else", "$1\t@2\t%7"],
+    ["says that a hook failed", new Error("hook")],
+  ])("finds and marks the pane when tmux %s", async (_, answer) => {
+    const { calls, run } = recorder({
+      "split-window": answer,
+      "list-panes": "-\n%7\n-\n",
+      "if-shell": chatPaneAnswer("%7", 4242),
+    });
+    expect(await createChatPane({ ...base, run })).toMatchObject({ pane: "%7", pid: 4242 });
+    expect(calls.slice(1)).toEqual([
+      FIND,
+      ["if-shell", "-F", "-t", "%7", RUNS_CHAT, MARKS("'-t' '%7' ")],
+    ]);
+  });
+
+  it("fails with tmux's own words when there is no such pane", async () => {
+    const answers = { "split-window": new Error("no space for new pane"), "list-panes": "-\n" };
+    const { calls, run } = recorder(answers);
+    await expect(createChatPane({ ...base, run })).rejects.toThrow("no space for new pane");
+    expect(calls).toHaveLength(2);
+  });
+
+  it.each([
+    ["the command", { "split-window": silence }],
+    ["the look for it", { "list-panes": silence }],
+    ["the look for it, as it refuses", { "list-panes": refused }],
+    ["the look for it, with an empty list", { "list-panes": "\n" }],
+    ["the marks", { "list-panes": "%7\n", "if-shell": silence }],
+  ] as const)(
+    "doesn't know whether the chat started without an answer to %s",
+    async (_, answers) => {
+      const { run } = recorder(answers);
+      const made = createChatPane({ ...base, run });
+      await expect(made).rejects.toThrow(TmuxOutcomeUnknownError);
+      await expect(made).rejects.toThrow("nobody knows whether the chat was started");
+    },
+  );
+
+  it("knows that nothing started when nobody took the command", async () => {
+    const { calls, run } = recorder({ "split-window": refused });
+    const made = createChatPane({ ...base, run });
+    await expect(made).rejects.toThrow("so no chat was started");
+    await expect(made).rejects.not.toThrow(TmuxOutcomeUnknownError);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("gives a pane it could not take over a shell back, only when it runs ours or nothing", async () => {
+    const { calls, run } = recorder({ "list-panes": "-\n", "show-options": "/bin/zsh\n" });
+    await expect(createChatPane({ ...base, run, target: here })).rejects.toThrow(/did not start/u);
+    const own = "'set-option' '-p' '-u' '-t' '%3' 'remain-on-exit'";
+    expect(calls.at(-1)).toEqual([
+      ...["if-shell", "-F", "-t", "%3", `#{||:#{pane_dead},${RUNS_CHAT}}`],
+      `${own} ; 'respawn-pane' '-k' '-t' '%3' '-c' '/work' '/bin/zsh'`,
+      own,
+    ]);
+  });
+
+  it("refuses a command tmux would hand to the shell, and bad env or cwd", async () => {
+    const { calls, run } = recorder();
+    const bad = (change: object) => expect(createChatPane({ ...base, run, ...change })).rejects;
+    await bad({ command: ["node chat"] }).toThrow(/executable/u);
+    await bad({ command: [] }).toThrow(/executable/u);
+    await bad({ command: ["node", "-e", "run();"] }).toThrow(/executable/u);
+    await bad({ env: { "A=B": "x" } }).toThrow(/environment/u);
+    await bad({ cwd: "work" }).toThrow(/absolute/u);
+    await bad({ size: 0 }).toThrow(/percentage/u);
+    expect(calls).toEqual([]);
   });
 });
 
@@ -199,7 +216,7 @@ describe("ChatPaneWatcher", () => {
         "-t",
         "%7",
         "@tmux_ide_chat",
-        stampFor(CHAT, 5151).replace("5151", "#{pane_pid}"),
+        stampFor(CHAT, 5151).replace("5151", "#{?pane_pid,#{pane_pid},1}"),
         ";",
         "display-message",
         "-p",
@@ -335,7 +352,7 @@ describe("ChatPaneWatcher", () => {
     expect(onClosed).not.toHaveBeenCalled();
   });
 
-  it("discovers well-formed stamps, dead or alive, and parses tabs safely", () => {
+  it("discovers well-formed stamps, dead or alive, and parses tabs safely", async () => {
     const { run } = recorder({
       "list-panes": [
         `%1\t0\t10\t${stampFor(CHAT, 10)}`,
@@ -348,25 +365,27 @@ describe("ChatPaneWatcher", () => {
       ].join("\n"),
     });
     const { watcher } = watcherWith(run);
-    expect(watcher.discover()).toEqual([
+    expect(await watcher.discover()).toEqual([
       { chatId: CHAT, harness: "claude-code", pane: "%1", pid: 10, dead: false },
       { chatId: OTHER, harness: "claude-code", pane: "%2", pid: null, dead: true },
     ]);
+  });
+
+  it("does not take an empty list for one without chats", async () => {
+    const { watcher } = watcherWith(recorder({ "list-panes": "\n" }).run);
+    await expect(watcher.discover()).rejects.toThrow("tmux listed no pane at all");
   });
 
   describe("with a tmux that answers later", () => {
     /** Each call waits until the test answers it. */
     function slowTmux() {
       const calls: { args: readonly string[]; answer(text: string): void; fail(): void }[] = [];
-      const runAsync = (args: readonly string[]) =>
+      const run = (args: readonly string[]) =>
         new Promise<string>((resolve, reject) => {
           calls.push({ args, answer: resolve, fail: () => reject(new Error("timed out")) });
         });
-      return { calls, runAsync };
+      return { calls, run };
     }
-    const never: TmuxRun = () => {
-      throw new Error("a blocking tmux call");
-    };
     const settle = () => vi.advanceTimersByTimeAsync(0);
     function slowWatcher() {
       vi.useFakeTimers();
@@ -374,8 +393,7 @@ describe("ChatPaneWatcher", () => {
       const onClosed = vi.fn();
       const onRespawned = vi.fn();
       const watcher = new ChatPaneWatcher({
-        run: never,
-        runAsync: tmux.runAsync,
+        run: tmux.run,
         command: () => COMMAND,
         env: () => ({}),
         cwd: () => "/work",

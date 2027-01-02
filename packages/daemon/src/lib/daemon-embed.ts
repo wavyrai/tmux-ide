@@ -1490,12 +1490,10 @@ async function startEmbeddedDaemonGeneration(
       // Without a server yet, onDefaultServerOwner below gives the chats theirs.
       ...(initialNativeServerIdentity
         ? {
-            run: nativeGenerationTmuxRunner,
+            run: (args, signal) => fleetFactsTmuxRunner(args, signal),
             serverIdentity: chatServerIdentity(initialNativeServerIdentity),
           }
         : { run: null }),
-      // The same server, without blocking.
-      runAsync: (args, signal) => fleetFactsTmuxRunner(args, signal),
       workspaces: workspaceRegistry,
       ...(opts.chatPlaceholderCli && { cli: opts.chatPlaceholderCli }),
       log: (message) => logger.warn("chat", message),
@@ -2207,10 +2205,9 @@ async function startEmbeddedDaemonGeneration(
           // A client can be waiting for its answer.
           requestFleetFactsRead();
           sessionCreationServer.use(tmux);
-          chatRuntime?.useServer({
+          void chatRuntime?.useServer({
             identity: chatServerIdentity(tmux.identity),
-            run: tmux.run,
-            runAsync: (args, signal) => tmux.runAsync(args, signal),
+            run: (args, signal) => tmux.runAsync(args, signal),
             workspaces: { get: (name) => discovered.get(name) ?? workspaceRegistry.get(name) },
           });
         },

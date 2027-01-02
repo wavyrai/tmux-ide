@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, isAbsolute } from "node:path";
 import { promisify } from "node:util";
@@ -13,11 +13,19 @@ import {
   CHAT_PANE_OPTION,
   ChatPaneWatcher,
   createChatPane,
+  findChatPane,
+  SEMANTIC_PANE_OPTION,
+  type ChatPaneResult,
   type ChatPaneTarget,
   type DiscoveredChatPane,
   type TmuxRun,
-  type TmuxRunAsync,
 } from "./chat-panes.js";
+import {
+  sessionTmuxError,
+  TmuxNotAnsweringError,
+  TmuxOutcomeUnknownError,
+  tmuxUnanswered,
+} from "../lib/tmux-unanswered.ts";
 import { resolveCliCommand } from "../lib/cli-command.ts";
 import { semanticPaneIdForOperation } from "../lib/workspace-pane-creation.ts";
 import { getDefaultWorkspaceRegistry } from "../lib/workspace-registry.ts";
@@ -52,8 +60,6 @@ export interface ChatTmuxServer {
   readonly identity: string | null;
   /** Must refuse to run on any other server process: pane ids repeat across servers. */
   readonly run: TmuxRun;
-  /** The same tmux as `run`, without blocking; see `ChatRuntimeOptions.runAsync`. */
-  readonly runAsync?: TmuxRunAsync;
   readonly workspaces?: ChatWorkspaces;
 }
 
@@ -63,25 +69,23 @@ interface ServerSlot {
 }
 
 function runOn(slot: ServerSlot): TmuxRun {
-  return (args) => {
+  return async (args, signal) => {
     if (slot.current === null) throw new Error("no tmux server is running yet");
-    return slot.current.run(args);
+    return slot.current.run(args, signal);
   };
 }
 
-function runAsyncOn(slot: ServerSlot): TmuxRunAsync {
-  return async (args, signal) => {
-    if (slot.current === null) throw new Error("no tmux server is running yet");
-    return tmuxAsync(slot.current, args, signal);
-  };
-}
+/** A new owner of the same server process is no other server. */
+const sameServer = (one: ChatTmuxServer | null, other: ChatTmuxServer | null): boolean =>
+  one === other ||
+  (one !== null && other !== null && one.identity !== null && one.identity === other.identity);
 
 export interface ChatRuntimeOptions {
   /** The daemon's one ChatService, shared with the chat lane. */
   readonly service: ChatService;
   /** The placeholders' socket, normally `<runtimeDir>/chat/chat.sock`. */
   readonly socketPath: string;
-  /** The daemon's pinned tmux runner; null when no server runs yet (`useServer` gives one). */
+  /** The daemon's pinned tmux runner, which never blocks it; null when no server runs yet (`useServer` gives one). */
   readonly run: TmuxRun | null;
   /** The server process `run` is fenced to. */
   readonly serverIdentity?: string;
@@ -110,12 +114,6 @@ export interface ChatRuntimeOptions {
   readonly shellChildren?: (pid: string) => Array<{ pid: string; command: string }> | null;
   /** How long ago `pid` started, in ms, or null; defaults to `ps -o etime=`. */
   readonly processAgeMs?: (pid: string) => number | null;
-  /**
-   * The same tmux as `run`, without blocking: `here`'s busy check, its
-   * startup wait, the pane watcher and the agent stamps go through it, so
-   * they never stall other panes' streams. Without it they fall back to `run`.
-   */
-  readonly runAsync?: TmuxRunAsync;
   /** The clock and timer of the panes' agent stamps (S6); tests pass their own. */
   readonly agentStamps?: {
     readonly nowSec?: () => number;
@@ -127,8 +125,6 @@ export interface ChatWorkspaces {
   get(name: string): { readonly sessionName: string; readonly projectDir: string } | null;
 }
 
-/** The pane stamp every semantic route addresses a pane by. */
-const SEMANTIC_PANE_OPTION = "@tmux_ide_pane_id";
 /** Shells a pane idles at, for `placement: "here"` (a login shell shows as `-zsh`). */
 const COMMON_SHELLS: ReadonlySet<string> = new Set([
   "sh",
@@ -168,7 +164,27 @@ export type CreateChatPaneResult =
       readonly session: string;
       readonly window: string;
     }
-  | { readonly ok: false; readonly stage: "agent" | "pane"; readonly reason: string };
+  /** With `stage: "tmux"` tmux gave no answer: the reason says whether the chat can still come. */
+  | { readonly ok: false; readonly stage: "agent" | "pane" | "tmux"; readonly reason: string };
+
+/** A chat whose agent runs, while nobody knows whether tmux made its pane. */
+interface UnsettledChat {
+  readonly server: ChatTmuxServer;
+  readonly session: ChatSession;
+  readonly request: CreateChatPaneRequest;
+  /** What was asked for and by which operation, for a request that comes again. */
+  readonly origin: ChatOrigin | null;
+  /** The look for its pane that is going on. */
+  looking: Promise<CreateChatPaneResult | null> | null;
+}
+interface ChatOrigin {
+  readonly operationId: string;
+  readonly intent: string;
+}
+/** How long before the next look for what tmux did not tell: twice as long each time. */
+const LOOK_AGAIN_MS = { first: 1_000, most: 30_000 } as const;
+/** Between the two looks that together say that a pane was never made. */
+const ABSENT_AGAIN_MS = 500;
 
 /**
  * This runtime's entries in S2's binding registry (`bindChatPane`): the
@@ -207,7 +223,7 @@ class PaneStamps {
 
   constructor(
     private readonly options: ChatRuntimeOptions,
-    private readonly run: TmuxRunAsync,
+    private readonly run: TmuxRun,
   ) {}
 
   start(session: ChatSession, pane: string): void {
@@ -265,25 +281,31 @@ class PaneStamps {
 }
 
 /**
- * Takes up the chats whose panes are on the server the watcher runs on, from
- * this daemon's records. Each session comes back dormant, tracked and bound.
+ * Takes up the chats whose panes are on `server`, from this daemon's records.
+ * Each session comes back dormant, tracked and bound. False when not every pane
+ * could be judged: tmux did not list them, or `ps` did not say what runs there.
  */
-function takeUpPanes(
+async function takeUpPanes(
   options: ChatRuntimeOptions,
   panes: ChatPaneWatcher,
   bindings: PaneBindings,
-): { session: ChatSession; pane: string }[] {
+  /** Whether this is still the daemon's server. */
+  current: () => boolean,
+  take: (session: ChatSession, pane: string) => void,
+  log: (message: string) => void,
+): Promise<boolean> {
   const { service } = options;
-  const log = options.log ?? (() => {});
-  let discovered: DiscoveredChatPane[] = [];
+  let discovered: DiscoveredChatPane[];
   try {
-    discovered = panes.discover();
+    discovered = await panes.discover();
   } catch (error) {
-    log(`chat panes: tmux could not be listed, so no chat was restored: ${String(error)}`);
+    log(`chat panes: tmux could not be listed, so no chat is restored yet: ${String(error)}`);
+    return false;
   }
-  const taken: { session: ChatSession; pane: string }[] = [];
-  const commandLine = options.commandLine ?? psCommandLine;
+  let complete = true;
   for (const found of discovered) {
+    if (!current()) return true;
+    if (panes.trackedPane(found.chatId) !== undefined) continue;
     // Take up only the pane this daemon recorded for the chat, and only
     // while it runs our placeholder for that chat (#893 review, PM decision).
     // A pane that stamped itself is left alone: never tracked, never bound.
@@ -291,12 +313,19 @@ function takeUpPanes(
       log(`chat pane ${found.pane}: not the pane recorded for ${found.chatId}; left alone`);
       continue;
     }
-    if (
-      found.pid !== null &&
-      !isPlaceholderFor(commandLine(found.pid), options.cli, found.chatId)
-    ) {
-      log(`chat pane ${found.pane}: its process is not the placeholder of ${found.chatId}`);
-      continue;
+    if (found.pid !== null) {
+      const line = options.commandLine
+        ? options.commandLine(found.pid)
+        : await psCommandLineAsync(found.pid);
+      // The server can have changed, and the chat can have been taken up.
+      if (!current()) return true;
+      if (panes.trackedPane(found.chatId) !== undefined) continue;
+      if (!isPlaceholderFor(line, options.cli, found.chatId)) {
+        log(`chat pane ${found.pane}: its process is not the placeholder of ${found.chatId}`);
+        // Without an answer it can still be: look again.
+        if (line === null) complete = false;
+        continue;
+      }
     }
     const session = service.restore({ chatId: found.chatId });
     if (session === null) {
@@ -306,10 +335,14 @@ function takeUpPanes(
     panes.track(found.chatId, found.harness, found.pane);
     // A dead pane is bound when the watcher respawns it.
     if (found.pid !== null) bindings.bind(found.chatId, found.pid);
-    taken.push({ session, pane: found.pane });
+    take(session, found.pane);
   }
-  return taken;
+  return complete;
 }
+
+/** A pause that holds up no process that wants to end. */
+const pause = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms).unref());
 
 const NO_SERVER = "No tmux server is running yet.";
 
@@ -318,6 +351,9 @@ const REMEMBERED_OPERATIONS = 64;
 
 export class ChatRuntime implements ChatPaneBackend {
   private disposed = false;
+  /** Ends what waits for tmux when the daemon stops. */
+  private readonly lifetime = new AbortController();
+  private readonly unsettled = new Set<UnsettledChat>();
   private readonly operations = new Map<
     string,
     { readonly intent: string; readonly result: Promise<WorkspaceChatCreateResult> }
@@ -329,7 +365,7 @@ export class ChatRuntime implements ChatPaneBackend {
     private readonly socket: ChatViewerSocket,
     private readonly options: ChatRuntimeOptions,
     /** The chats taken up from an earlier daemon when this one started. */
-    readonly restored: readonly ChatSession[],
+    readonly restored: ChatSession[],
     /** The chats this runtime bound in S2's registry, so dispose can unbind them. */
     private readonly bindings: PaneBindings,
     private readonly stamps: PaneStamps,
@@ -358,15 +394,14 @@ export class ChatRuntime implements ChatPaneBackend {
           : {
               identity: options.serverIdentity ?? null,
               run: options.run,
-              ...(options.runAsync && { runAsync: options.runAsync }),
               ...(options.workspaces && { workspaces: options.workspaces }),
             },
     };
+    const first = server.current;
     const run = runOn(server);
-    const stamps = new PaneStamps(options, runAsyncOn(server));
+    const stamps = new PaneStamps(options, run);
     const panes = new ChatPaneWatcher({
       run,
-      runAsync: runAsyncOn(server),
       command: (chatId) => placeholderCommand(options.cli, chatId),
       env: () => options.paneEnv,
       cwd: (chatId) => service.get(chatId)?.cwd ?? homedir(),
@@ -383,12 +418,20 @@ export class ChatRuntime implements ChatPaneBackend {
       },
       ...(options.watchIntervalMs !== undefined && { intervalMs: options.watchIntervalMs }),
     });
-    const taken = server.current === null ? [] : takeUpPanes(options, panes, bindings);
-    const restored = [...new Set(taken.map(({ session }) => session))];
+    const taken: { session: ChatSession; pane: string }[] = [];
+    const take = (session: ChatSession, pane: string) => void taken.push({ session, pane });
+    const complete =
+      first === null || (await takeUpPanes(options, panes, bindings, () => true, take, log));
+    const restored = taken.map(({ session }) => session);
     const socket = await startChatViewerSocket({ path: options.socketPath, chats: service });
     for (const { session, pane } of taken) stamps.start(session, pane);
     panes.start();
-    return new ChatRuntime(service, panes, socket, options, restored, bindings, stamps, server);
+    const runtime = new ChatRuntime(
+      ...([service, panes, socket, options, restored, bindings, stamps, server] as const),
+    );
+    if (first !== null && !complete)
+      void runtime.takeUpLater(first, (session) => restored.push(session));
+    return runtime;
   }
 
   /**
@@ -397,17 +440,39 @@ export class ChatRuntime implements ChatPaneBackend {
    * They are let go before anything runs on `next`, where a pane can have the
    * same id. Then the chats whose panes are on `next` are taken up, as at start.
    */
-  useServer(next: ChatTmuxServer): void {
+  async useServer(next: ChatTmuxServer): Promise<void> {
     if (this.disposed) return;
-    const previous = this.server.current;
-    if (previous !== null && previous.identity !== null && previous.identity === next.identity) {
-      this.server.current = next;
-      return;
-    }
-    this.letChatsGo();
+    const same = this.server.current !== null && sameServer(this.server.current, next);
+    if (!same) this.letChatsGo();
     this.server.current = next;
-    for (const { session, pane } of takeUpPanes(this.options, this.panes, this.bindings)) {
+    if (!same && !(await this.takeUp(next))) void this.takeUpLater(next);
+  }
+
+  private isOn(server: ChatTmuxServer): boolean {
+    return !this.disposed && sameServer(this.server.current, server);
+  }
+
+  private takeUp(
+    server: ChatTmuxServer,
+    log = this.options.log ?? (() => {}),
+    taken?: (session: ChatSession) => void,
+  ): Promise<boolean> {
+    const take = (session: ChatSession, pane: string) => {
       this.stamps.start(session, pane);
+      taken?.(session);
+    };
+    const current = () => this.isOn(server);
+    return takeUpPanes(this.options, this.panes, this.bindings, current, take, log);
+  }
+
+  /** Until tmux has told which chats are on this server. What failed was logged once. */
+  private async takeUpLater(
+    server: ChatTmuxServer,
+    taken?: (session: ChatSession) => void,
+  ): Promise<void> {
+    for (let ms: number = LOOK_AGAIN_MS.first; ; ms = Math.min(ms * 2, LOOK_AGAIN_MS.most)) {
+      await pause(ms);
+      if (!this.isOn(server) || (await this.takeUp(server, () => {}, taken))) return;
     }
   }
 
@@ -424,7 +489,9 @@ export class ChatRuntime implements ChatPaneBackend {
 
   private letChatsGo(): void {
     const log = this.options.log ?? (() => {});
-    for (const chatId of this.panes.trackedChats()) {
+    const unsettled = [...this.unsettled].map(({ session }) => session.chatId);
+    this.unsettled.clear();
+    for (const chatId of [...this.panes.trackedChats(), ...unsettled]) {
       this.panes.untrack(chatId);
       this.bindings.unbind(chatId);
       this.stamps.stop(chatId);
@@ -444,20 +511,24 @@ export class ChatRuntime implements ChatPaneBackend {
   private async createChatOn(
     server: ChatTmuxServer,
     request: CreateChatPaneRequest,
+    origin: ChatOrigin | null = null,
   ): Promise<CreateChatPaneResult> {
     const created = await this.service.create({ harness: request.harness, cwd: request.cwd });
     if (!created.ok) {
       if (created.session !== null) await this.service.close(created.session.chatId);
       return { ok: false, stage: "agent", reason: created.reason };
     }
-    const chatId = created.session.chatId;
-    try {
-      // The agent took a while to start. The target is a pane of `server`.
-      if (this.server.current?.identity !== server.identity) {
+    const { session } = created;
+    const { chatId } = session;
+    // The agent took a while to start, and tmux can take a while. The target is a pane of `server`.
+    const assertOnServer = () => {
+      if (!this.isOn(server))
         throw new Error("The tmux server was replaced while the chat started.");
-      }
-      const pane = createChatPane({
-        run: server.run,
+    };
+    try {
+      assertOnServer();
+      const pane = await createChatPane({
+        run: (args) => server.run(args, this.lifetime.signal),
         chatId,
         harness: request.harness,
         target: request.target,
@@ -466,47 +537,87 @@ export class ChatRuntime implements ChatPaneBackend {
         cwd: request.cwd,
         env: this.options.paneEnv,
         command: placeholderCommand(this.options.cli, chatId),
+        ...(request.semanticPaneId !== undefined && { semanticPaneId: request.semanticPaneId }),
       });
-      if (request.semanticPaneId !== undefined) {
-        try {
-          server.run([
-            "set-option",
-            "-p",
-            "-t",
-            pane.pane,
-            SEMANTIC_PANE_OPTION,
-            request.semanticPaneId,
-          ]);
-        } catch (error) {
-          // A pane this chat split is removed; a pane it took over is the user's.
-          if (!("inPlace" in request.target)) {
-            try {
-              server.run(["kill-pane", "-t", pane.pane]);
-            } catch {
-              // The pane is gone already.
-            }
-          }
-          throw error;
-        }
-      }
-      this.panes.track(chatId, request.harness, pane.pane);
-      created.session.recordPane(pane.pane);
-      this.bindings.bind(chatId, pane.pid);
-      this.stamps.start(created.session, pane.pane);
-      return { ok: true, chatId, pane: pane.pane, session: pane.session, window: pane.window };
+      assertOnServer();
+      return this.adopt(session, request.harness, pane);
     } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      if (error instanceof TmuxOutcomeUnknownError && this.isOn(server)) {
+        // The agent stays: its pane may be there, or still come.
+        const chat: UnsettledChat = { server, session, request, origin, looking: null };
+        this.unsettled.add(chat);
+        void this.settleLater(chat);
+        return { ok: false, stage: "tmux", reason };
+      }
       await this.service.close(chatId);
-      return {
-        ok: false,
-        stage: "pane",
-        reason: error instanceof Error ? error.message : String(error),
-      };
+      return { ok: false, stage: tmuxUnanswered(error) ? "tmux" : "pane", reason };
+    }
+  }
+
+  private adopt(
+    session: ChatSession,
+    harness: HarnessId,
+    { pane, pid, ...place }: ChatPaneResult,
+  ): CreateChatPaneResult {
+    const { chatId } = session;
+    this.panes.track(chatId, harness, pane);
+    session.recordPane(pane);
+    // A dead pane is bound when the watcher respawns it.
+    if (pid !== null) this.bindings.bind(chatId, pid);
+    this.stamps.start(session, pane);
+    return { ok: true, chatId, pane, ...place };
+  }
+
+  /**
+   * Finds out what became of a chat whose pane nobody knows about: the chat,
+   * or null when tmux never made its pane and the agent was ended. Rejects as
+   * long as tmux does not answer.
+   */
+  private settle(chat: UnsettledChat): Promise<CreateChatPaneResult | null> {
+    return (chat.looking ??= this.lookForPane(chat).finally(() => (chat.looking = null)));
+  }
+
+  private async lookForPane(chat: UnsettledChat): Promise<CreateChatPaneResult | null> {
+    const { request, server, session } = chat;
+    const look = () =>
+      findChatPane((args) => server.run(args, this.lifetime.signal), {
+        chatId: session.chatId,
+        harness: request.harness,
+        ...(request.semanticPaneId !== undefined && { semanticPaneId: request.semanticPaneId }),
+      });
+    let pane = await look();
+    if (pane === null) {
+      // tmux can still be about to make it: it got the question beside that command.
+      await pause(ABSENT_AGAIN_MS);
+      pane = await look();
+    }
+    // Its server can have gone meanwhile, and the chat with it.
+    if (!this.unsettled.delete(chat) || !this.isOn(server)) return null;
+    if (pane !== null) {
+      const found = this.adopt(session, request.harness, pane);
+      // For the operation that got no answer, when it is sent again.
+      if (found.ok && chat.origin)
+        this.remember(chat.origin, Promise.resolve(createdChat(found, request)));
+      return found;
+    }
+    await this.service.close(session.chatId);
+    return null;
+  }
+
+  private async settleLater(chat: UnsettledChat): Promise<void> {
+    for (let ms: number = LOOK_AGAIN_MS.first; ; ms = Math.min(ms * 2, LOOK_AGAIN_MS.most)) {
+      await pause(ms);
+      if (this.disposed || !this.unsettled.has(chat)) return;
+      await this.settle(chat).catch(() => null);
     }
   }
 
   /**
    * `workspace.chat.create`. A retried operation id gets the first attempt's
-   * answer instead of a second agent; a failed attempt may be retried.
+   * answer instead of a second agent; a failed attempt may be retried. While
+   * nobody knows whether a chat was made, asking for the same one again, with
+   * the same operation id or another, gives that chat and never a second one.
    */
   create(request: {
     readonly operationId: string;
@@ -522,11 +633,17 @@ export class ChatRuntime implements ChatPaneBackend {
       }
       return held.result;
     }
-    const result = this.createForIntent(request.intent, request.operationId);
-    this.operations.set(request.operationId, { intent, result });
-    while (this.operations.size > REMEMBERED_OPERATIONS) {
-      this.operations.delete(this.operations.keys().next().value!);
+    const { operationId } = request;
+    const unsettled = [...this.unsettled].filter(
+      ({ origin }) => origin?.operationId === operationId || origin?.intent === intent,
+    );
+    if (unsettled.some(({ origin }) => origin?.intent !== intent)) {
+      return Promise.reject(
+        new ChatPaneCreateError("bad_request", "That operation id was used for another chat."),
+      );
     }
+    const result = this.createOnce(request.intent, { operationId, intent }, unsettled);
+    this.remember({ operationId, intent }, result);
     result.catch(() => {
       if (this.operations.get(request.operationId)?.result === result) {
         this.operations.delete(request.operationId);
@@ -535,9 +652,36 @@ export class ChatRuntime implements ChatPaneBackend {
     return result;
   }
 
+  private remember(
+    { operationId, intent }: ChatOrigin,
+    result: Promise<WorkspaceChatCreateResult>,
+  ): void {
+    this.operations.set(operationId, { intent, result });
+    while (this.operations.size > REMEMBERED_OPERATIONS) {
+      this.operations.delete(this.operations.keys().next().value!);
+    }
+  }
+
+  private async createOnce(
+    intent: WorkspaceChatCreateArguments,
+    origin: ChatOrigin,
+    unsettled: readonly UnsettledChat[],
+  ): Promise<WorkspaceChatCreateResult> {
+    for (const chat of unsettled) {
+      let found: CreateChatPaneResult | null;
+      try {
+        found = await this.settle(chat);
+      } catch (error) {
+        throw new ChatPaneCreateError("workspace_unavailable", (error as Error).message);
+      }
+      if (found?.ok) return createdChat(found, chat.request);
+    }
+    return this.createForIntent(intent, origin);
+  }
+
   private async createForIntent(
     intent: WorkspaceChatCreateArguments,
-    operationId: string,
+    origin: ChatOrigin,
   ): Promise<WorkspaceChatCreateResult> {
     const { target } = intent;
     // One server for the whole request: its pane ids mean nothing on another.
@@ -555,7 +699,7 @@ export class ChatRuntime implements ChatPaneBackend {
           `There is no workspace ${target.workspaceName}.`,
         );
       }
-      targetPane = this.semanticPane(server, workspace.sessionName, target.semanticPaneId);
+      targetPane = await this.semanticPane(server, workspace.sessionName, target.semanticPaneId);
     }
     const factsFormat = [
       "display-message",
@@ -575,12 +719,9 @@ export class ChatRuntime implements ChatPaneBackend {
         "#{pane_start_command}",
       ].join("\t"),
     ];
-    let facts: string[];
-    try {
-      facts = server.run(factsFormat).replace(/\n$/u, "").split("\t");
-    } catch {
-      throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
-    }
+    const facts = (await this.ask(server, factsFormat, `There is no pane ${targetPane}.`))
+      .replace(/\n$/u, "")
+      .split("\t");
     const [
       session = "",
       window = "",
@@ -626,32 +767,45 @@ export class ChatRuntime implements ChatPaneBackend {
       }
     }
     // A pane taken over keeps the id it has; a new pane gets the split verb's.
-    const kept = here && paneStamp !== "" ? paneStamp : null;
-    const semanticPaneId = kept ?? semanticPaneIdForOperation(operationId);
-    const created = await this.createChatOn(server, {
+    const semanticPaneId =
+      here && paneStamp !== "" ? paneStamp : semanticPaneIdForOperation(origin.operationId);
+    const request = {
       harness: intent.harness,
       target: here
-        ? { session, window, pane, inPlace: true }
+        ? { session, window, pane, pid: panePid, inPlace: true as const }
         : intent.placement === "window"
-          ? { session, newWindow: true }
+          ? { session, newWindow: true as const }
           : { session, window, sourcePane: pane },
-      split: intent.placement === "down" ? "down" : "right",
+      split: intent.placement === "down" ? ("down" as const) : ("right" as const),
       cwd,
-      ...(kept === null && { semanticPaneId }),
-    });
-    if (!created.ok) {
-      throw new ChatPaneCreateError(
-        created.stage === "agent" ? "harness_unavailable" : "pane_creation_failed",
-        created.reason,
-      );
-    }
-    return {
-      chatId: created.chatId,
-      pane: created.pane,
-      session: created.session,
-      window: created.window,
       semanticPaneId,
     };
+    const created = await this.createChatOn(server, request, origin);
+    if (!created.ok) {
+      const codes = {
+        agent: "harness_unavailable",
+        pane: "pane_creation_failed",
+        tmux: "workspace_unavailable",
+      } as const;
+      throw new ChatPaneCreateError(codes[created.stage], created.reason);
+    }
+    return createdChat(created, request);
+  }
+
+  /** What tmux says; `missing` when it knows no such target. */
+  private async ask(
+    server: ChatTmuxServer,
+    args: readonly string[],
+    missing: string,
+  ): Promise<string> {
+    try {
+      return await server.run(args, this.lifetime.signal);
+    } catch (cause) {
+      const error = sessionTmuxError(cause);
+      if (!tmuxUnanswered(error)) throw new ChatPaneCreateError("bad_request", missing);
+      const { message } = new TmuxNotAnsweringError(error, "no chat was started");
+      throw new ChatPaneCreateError("workspace_unavailable", message);
+    }
   }
 
   /**
@@ -768,26 +922,24 @@ export class ChatRuntime implements ChatPaneBackend {
    * tmux compares the stamps itself, so a stamp's text never reaches the
    * output: only pane ids do (#922 review).
    */
-  private semanticPane(
+  private async semanticPane(
     server: ChatTmuxServer,
     sessionName: string,
     semanticPaneId: string,
-  ): string {
+  ): Promise<string> {
     if (!SEMANTIC_PANE_ID.test(semanticPaneId)) {
       throw new ChatPaneCreateError("bad_request", `There is no pane ${semanticPaneId}.`);
     }
-    let listing: string;
-    try {
-      listing = server.run([
-        "list-panes",
-        "-s",
-        "-t",
-        `=${sessionName}:`,
-        "-F",
-        `#{?#{==:#{${SEMANTIC_PANE_OPTION}},${semanticPaneId}},#{pane_id},}`,
-      ]);
-    } catch {
-      throw new ChatPaneCreateError("bad_request", `There is no session ${sessionName}.`);
+    const format = `#{?#{==:#{${SEMANTIC_PANE_OPTION}},${semanticPaneId}},#{pane_id},-}`;
+    const listing = await this.ask(
+      server,
+      ["list-panes", "-s", "-t", `=${sessionName}:`, "-F", format],
+      `There is no session ${sessionName}.`,
+    );
+    // A session has a pane: no pane at all is no answer.
+    if (listing.trim() === "") {
+      const { message } = new TmuxNotAnsweringError(new Error(""), "no chat was started");
+      throw new ChatPaneCreateError("workspace_unavailable", message);
     }
     const panes = new Set(listing.split("\n").filter((line) => /^%\d+$/u.test(line)));
     if (panes.size !== 1) {
@@ -800,6 +952,8 @@ export class ChatRuntime implements ChatPaneBackend {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    this.lifetime.abort();
+    this.unsettled.clear();
     this.panes.stop();
     const released = this.stamps.releaseAll();
     this.bindings.unbindAll();
@@ -809,15 +963,17 @@ export class ChatRuntime implements ChatPaneBackend {
   }
 }
 
-/** A tmux call that never blocks: `runAsync` when the daemon gives one. */
-function tmuxAsync(
-  server: ChatTmuxServer,
-  args: readonly string[],
-  signal?: AbortSignal,
-): Promise<string> {
-  if (server.runAsync) return server.runAsync(args, signal);
-  return new Promise((resolve) => resolve(server.run(args)));
-}
+const createdChat = (
+  chat: Extract<CreateChatPaneResult, { ok: true }>,
+  { semanticPaneId = "" }: CreateChatPaneRequest,
+): WorkspaceChatCreateResult => ({
+  ...{ chatId: chat.chatId, pane: chat.pane, session: chat.session, window: chat.window },
+  semanticPaneId,
+});
+
+/** A tmux call on one server. */
+const tmuxAsync = (server: ChatTmuxServer, args: readonly string[]): Promise<string> =>
+  server.run(args);
 
 const execFileAsync = promisify(execFile);
 
@@ -928,20 +1084,6 @@ async function psStoppedChildAsync(pid: string): Promise<string | null | undefin
   return stopped ? basename((stopped[4] ?? "").trim()) || "a program" : null;
 }
 
-/** `ps`'s command line for `pid`, or null when it has none. */
-function psCommandLine(pid: number): string | null {
-  try {
-    const out = execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], {
-      encoding: "utf8",
-      timeout: 2000,
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    return out.length > 0 ? out : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Whether a command line is a placeholder for `chatId`: `ps` prints argv
  * joined by spaces, so it must end in ` chat <chatId>` and name the CLI entry
@@ -986,7 +1128,6 @@ export async function startChatRuntime(options: {
   readonly service: ChatService;
   readonly run: TmuxRun | null;
   readonly serverIdentity?: string;
-  readonly runAsync?: TmuxRunAsync;
   readonly cli?: readonly string[];
   readonly workspaces?: ChatWorkspaces;
   readonly log: (message: string) => void;
@@ -1003,7 +1144,6 @@ export async function startChatRuntime(options: {
       socketPath: defaultChatSocketPath(),
       run: options.run,
       ...(options.serverIdentity !== undefined && { serverIdentity: options.serverIdentity }),
-      ...(options.runAsync && { runAsync: options.runAsync }),
       cli: options.cli ?? resolveCliCommand(),
       paneEnv,
       log: options.log,

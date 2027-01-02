@@ -5,8 +5,9 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
 import { stampWrites } from "./__fixtures__/stamp-writes.ts";
+import { chatPaneAnswer } from "./__fixtures__/fake-chat-tmux.js";
 import type { ChatId } from "./chat-model.js";
-import type { TmuxRunAsync } from "./chat-panes.js";
+import type { TmuxRun } from "./chat-panes.js";
 import { ChatRuntime, RELEASE_LIMIT_MS } from "./chat-runtime.js";
 import { ChatService, type ChatHarness } from "./chat-service.js";
 import type { ChatSession } from "./chat-session.js";
@@ -51,7 +52,7 @@ interface Bench {
   readonly session: ChatSession;
 }
 
-async function bench(runAsync?: TmuxRunAsync): Promise<Bench> {
+async function bench(answer?: TmuxRun): Promise<Bench> {
   // Short: the chat socket's path must fit in sun_path.
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "zz-s6-")));
   const harness: ChatHarness = {
@@ -80,12 +81,12 @@ async function bench(runAsync?: TmuxRunAsync): Promise<Bench> {
     cli: [process.execPath, "/opt/tmux-ide/bin/cli.js"],
     paneEnv: { PATH: "/usr/bin:/bin" },
     watchIntervalMs: 3_600_000,
-    ...(runAsync && { runAsync }),
-    run: (args) => {
+    run: async (args, signal) => {
+      if (answer && stampWrites(args).length > 0) return answer(args, signal);
       b.calls.push([...args]);
       switch (args[0]) {
         case "split-window":
-          return `$1\t@2\t${PANE}\n`;
+          return chatPaneAnswer(PANE, PID);
         case "respawn-pane":
           return `${PID}\n`;
         case "list-panes":
@@ -266,8 +267,6 @@ describe("a chat's pane carries the standard agent stamp (S6)", () => {
         signal?.addEventListener("abort", () => reject(new Error("cancelled")));
       });
     });
-    // No stamp takes the blocking runner.
-    expect(stamps(b)).toEqual([]);
     expect(stamped).toEqual(["idle:1000"]);
     await b.session.prompt({ viewer: "lane:app", text: "hang please" });
     await waitFor(() => stamped.at(-1) === "working:1000", "the working stamp");
@@ -308,16 +307,16 @@ describe("a chat's pane carries the standard agent stamp (S6)", () => {
       paneEnv: { PATH: "/usr/bin:/bin" },
       watchIntervalMs: 3_600_000,
       commandLine: () => (chatId === null ? null : `${cli.join(" ")} chat ${chatId}`),
-      run: (args: readonly string[]) => {
+      run: async (args: readonly string[]) => {
         calls.push([...args]);
         switch (args[0]) {
           case "split-window":
-            return `$1\t@2\t${PANE}\n`;
+            return chatPaneAnswer(PANE, PID);
           case "respawn-pane":
             return `${PID}\n`;
           case "list-panes":
             return chatId === null
-              ? ""
+              ? "%1\t0\t1\t\n"
               : `${PANE}\t0\t${PID}\t${formatChatOption({ pid: PID, chatId, harness: "custom" })}\n`;
           default:
             return "";

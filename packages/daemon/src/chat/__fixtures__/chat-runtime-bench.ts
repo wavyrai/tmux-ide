@@ -1,10 +1,11 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { afterAll, afterEach, expect } from "vitest";
 import { createFixtureReaper } from "./fixture-reaper.js";
 import type { ChatId, ChatItem } from "../chat-model.js";
@@ -26,6 +27,7 @@ export function chatOption(value: string, panePid: string) {
   return badge === null ? null : { version: 1, pid: Number(panePid), ...badge };
 }
 
+const execFileAsync = promisify(execFile);
 export const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 export const FAKE_AGENT = fileURLToPath(new URL("./fake-acp-agent.mjs", import.meta.url));
 export const VIEWER_MAIN = fileURLToPath(new URL("./chat-viewer-main.ts", import.meta.url));
@@ -55,7 +57,7 @@ export function useChatBenchHooks(): void {
 }
 
 export interface Bench {
-  readonly run: TmuxRun;
+  readonly run: (args: readonly string[]) => string;
   readonly tmuxSocket: string;
   readonly root: string;
   readonly socketPath: string;
@@ -67,15 +69,14 @@ export interface Bench {
   readonly agentLog: () => Array<Record<string, unknown>>;
   readonly grandchildPid: () => number;
   readonly harness: ChatHarness;
+  /** The same tmux for the daemon's side: without blocking. */
+  readonly tmux: TmuxRun;
   readonly start: (
-    extra?: Pick<
-      ChatRuntimeOptions,
-      | "workspaces"
-      | "foregroundGroup"
-      | "commandLine"
-      | "stoppedChild"
-      | "runAsync"
-      | "shellChildren"
+    extra?: Partial<
+      Pick<
+        ChatRuntimeOptions,
+        "workspaces" | "foregroundGroup" | "commandLine" | "stoppedChild" | "run" | "shellChildren"
+      >
     >,
   ) => Promise<ChatRuntime>;
 }
@@ -88,13 +89,17 @@ export function bench(): Bench {
   const logFile = join(dir, "agent.jsonl");
   const pidFile = join(dir, "grandchild.pid");
   writeFileSync(logFile, "");
-  const run: TmuxRun = (args) => {
+  const run = (args: readonly string[]): string => {
     const result = spawnSync("tmux", ["-S", tmuxSocket, ...args], {
       encoding: "utf8",
       timeout: 5000,
     });
     if (result.status !== 0) throw new Error(result.stderr || `tmux ${args[0]} failed`);
     return result.stdout;
+  };
+  const tmux: TmuxRun = async (args, signal) => {
+    const options = { encoding: "utf8", timeout: 5000, ...(signal && { signal }) } as const;
+    return (await execFileAsync("tmux", ["-S", tmuxSocket, ...args], options)).stdout;
   };
   const [session, window, sourcePane] = run([
     "new-session",
@@ -143,6 +148,7 @@ export function bench(): Bench {
   const root = join(dir, "chats");
   return {
     run,
+    tmux,
     tmuxSocket,
     root,
     socketPath,
@@ -167,7 +173,7 @@ export function bench(): Bench {
       const runtime = await ChatRuntime.start({
         service,
         socketPath,
-        run,
+        run: tmux,
         cli,
         paneEnv,
         watchIntervalMs: 100,

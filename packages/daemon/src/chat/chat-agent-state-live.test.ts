@@ -7,14 +7,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
-import type { TmuxRunAsync } from "./chat-panes.js";
+import type { TmuxRun } from "./chat-panes.js";
 import { ChatRuntime } from "./chat-runtime.js";
 import { ChatService, type ChatHarness } from "./chat-service.js";
 import { watchEventLoop } from "../lib/__tests__/event-loop-gap.ts";
-import {
-  createServerGenerationFencedTmuxAsyncRunner,
-  createServerGenerationFencedTmuxRunner,
-} from "../lib/tmux-server-generation-runner.ts";
+import { createServerGenerationFencedTmuxAsyncRunner } from "../lib/tmux-server-generation-runner.ts";
 import { parseAuthority } from "../tui/detect/classify.ts";
 
 /**
@@ -63,7 +60,7 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
   async function liveChat(
     options: {
       watchIntervalMs?: number;
-      through?: (run: TmuxRunAsync) => TmuxRunAsync;
+      through?: (run: TmuxRun) => TmuxRun;
       every?: (ms: number, fn: () => void) => () => void;
     } = {},
   ) {
@@ -89,7 +86,6 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
       socketSelector: { kind: "path", path: tmuxSocket },
     } as const;
     const identity = { pid: pid!, startTime: startTime! };
-    const run = createServerGenerationFencedTmuxRunner(authority, identity);
     const harness: ChatHarness = {
       id: "custom",
       launch: (env) => ({
@@ -105,12 +101,11 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
         harnesses: [harness],
         timings: { closeGraceMs: 300, termGraceMs: 300 },
       });
-    const start = (chats: ChatService, through?: (run: TmuxRunAsync) => TmuxRunAsync) =>
+    const start = (chats: ChatService, through?: (run: TmuxRun) => TmuxRun) =>
       ChatRuntime.start({
         service: chats,
         socketPath,
-        run: (args) => run(args),
-        runAsync: (through ?? ((same) => same))(
+        run: (through ?? ((same) => same))(
           createServerGenerationFencedTmuxAsyncRunner(authority, identity),
         ),
         cli: [process.execPath, "--import", TSX_LOADER, VIEWER_MAIN, socketPath],
@@ -120,7 +115,7 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
       });
     const service = newService();
     const runtime = await start(service, options.through);
-    const restart = async (through: (run: TmuxRunAsync) => TmuxRunAsync) => {
+    const restart = async (through: (run: TmuxRun) => TmuxRun) => {
       const next = await start(newService(), through);
       cleanups.push(() => next.dispose());
       return next;

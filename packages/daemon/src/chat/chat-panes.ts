@@ -2,6 +2,14 @@ import { isAbsolute } from "node:path";
 import { IdeError } from "../lib/errors.ts";
 import type { ChatId, HarnessId } from "./chat-model.ts";
 import { formatChatOption, parseChatOption } from "../terminal/protocol/chat-option.ts";
+import { tmuxCommandLine } from "../lib/tmux-command-line.ts";
+import {
+  sessionTmuxError,
+  TmuxNotAnsweringError,
+  TmuxOutcomeUnknownError,
+  tmuxUnanswered,
+} from "../lib/tmux-unanswered.ts";
+import { TmuxError } from "@tmux-ide/tmux-bridge";
 
 /** The pane option S2's badge reads (`terminal/protocol/chat-option.ts`). */
 export const CHAT_PANE_OPTION = "@tmux_ide_chat";
@@ -29,16 +37,17 @@ function stampedChat(value: string): { chatId: ChatId; harness: HarnessId; pid: 
   return badge && { ...badge, pid };
 }
 
-/** One synchronous tmux call on the daemon's pinned server; throws on failure. */
-export type TmuxRun = (args: readonly string[]) => string;
-/** The same, without blocking. It must reject after a time limit of its own, and on abort. */
-export type TmuxRunAsync = (args: readonly string[], signal?: AbortSignal) => Promise<string>;
+/**
+ * One tmux call on the daemon's pinned server, without blocking. It must reject
+ * after a time limit of its own, and on abort.
+ */
+export type TmuxRun = (args: readonly string[], signal?: AbortSignal) => Promise<string>;
 
 export type ChatPaneTarget =
   | { session: string; window: string; sourcePane: string }
   | { session: string; newWindow: true }
-  /** The pane itself becomes the chat; its process is replaced (#922). */
-  | { session: string; window: string; pane: string; inPlace: true };
+  /** The pane itself becomes the chat; its process, `pid`, is replaced (#922). */
+  | { session: string; window: string; pane: string; pid: string; inPlace: true };
 
 export interface CreateChatPaneOptions {
   run: TmuxRun;
@@ -52,19 +61,22 @@ export interface CreateChatPaneOptions {
   cwd: string;
   /** The placeholder's whole environment beyond what tmux supplies. */
   env: Readonly<Record<string, string>>;
-  /** Run with tmux's direct exec: no shell parses it. */
+  /** Run with tmux's direct exec: no shell parses it. It names the chat's id. */
   command: readonly string[];
+  /** Stamped on the pane as its semantic id. */
+  semanticPaneId?: string;
 }
 
 export interface ChatPaneResult {
   pane: string;
   session: string;
   window: string;
-  pid: number;
+  /** Null when the placeholder ended already: the watcher starts it again. */
+  pid: number | null;
 }
 
-/** What a new chat pane runs until remain-on-exit is set; two argv, so tmux execs it directly. */
-const PANE_HOLDER = ["/bin/sleep", "2147483647"] as const;
+/** The pane stamp every semantic route addresses a pane by. */
+export const SEMANTIC_PANE_OPTION = "@tmux_ide_pane_id";
 const PANE_ID = /^%\d+$/u;
 const PID = /^[1-9]\d{0,9}$/u;
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/u;
@@ -102,30 +114,11 @@ function launchArgs(
 }
 
 /**
- * Runs `launch` in `pane` and reads the new process's pid in the same tmux
- * command sequence: the server runs both before it handles the child's exit,
- * so even a placeholder that exits at once has its pid read (a dead pane
- * reports none).
- */
-function respawnArgs(pane: string, launch: readonly string[], kill: boolean): string[] {
-  return [
-    "respawn-pane",
-    ...(kill ? ["-k"] : []),
-    "-t",
-    pane,
-    ...launch,
-    ";",
-    "display-message",
-    "-p",
-    "-t",
-    pane,
-    "#{pane_pid}",
-  ];
-}
-
-/**
- * `respawnArgs` that also stamps the new pid, so that a placeholder tmux
- * starts late, after the caller stopped waiting, is stamped all the same.
+ * Starts the placeholder again in its dead pane, stamps the new pid and reads
+ * it, all in one tmux command sequence: the server runs it before it handles
+ * the child's exit, so even a placeholder that exits at once has its pid read,
+ * and one that tmux starts late, after the caller stopped waiting, is stamped
+ * all the same.
  */
 function respawnAndStampArgs(
   pane: string,
@@ -133,98 +126,169 @@ function respawnAndStampArgs(
   chatId: ChatId,
   harness: HarnessId,
 ): string[] {
-  const [set, ...stamp] = stampArgs(pane, 0, chatId, harness);
-  const value = stamp.pop()!.replace('"pid":0', '"pid":#{pane_pid}');
-  const respawn = respawnArgs(pane, launch, false);
-  const read = respawn.lastIndexOf(";");
-  return [...respawn.slice(0, read), ";", set!, "-F", ...stamp, value, ...respawn.slice(read)];
-}
-
-function stampArgs(pane: string, pid: number, chatId: ChatId, harness: HarnessId): string[] {
   return [
-    "set-option",
-    "-p",
-    "-t",
-    pane,
-    CHAT_PANE_OPTION,
-    formatChatOption({ pid, chatId, harness }),
+    ...["respawn-pane", "-t", pane, ...launch, ";"],
+    ...[...stampArgs(pane, chatId, harness), ";"],
+    ...["display-message", "-p", "-t", pane, "#{pane_pid}"],
   ];
 }
 
+/** Stamps a pane with the pid of the process it has when tmux runs this. */
+function stampArgs(pane: string | null, chatId: ChatId, harness: HarnessId): string[] {
+  const value = formatChatOption({ pid: 0, chatId, harness });
+  return [
+    ...["set-option", "-F", "-p", ...at(pane), CHAT_PANE_OPTION],
+    value.replace('"pid":0', '"pid":#{?pane_pid,#{pane_pid},1}'),
+  ];
+}
+
+/** Without a pane: the one that the command before it made. */
+const at = (pane: string | null): string[] => (pane === null ? [] : ["-t", pane]);
+
+/** tmux's own answer to whether a pane was started as the placeholder of this chat. */
+const runsChat = (chatId: ChatId): string => `#{m:*${chatId}*,#{pane_start_command}}`;
+
+/** Everything that makes a pane with a placeholder in it the pane of its chat. */
+function markArgs(pane: string | null, chat: MarkedChat): string[] {
+  const { chatId, harness, semanticPaneId } = chat;
+  return [
+    ...["set-option", "-p", ...at(pane), "remain-on-exit", "on", ";"],
+    ...[...stampArgs(pane, chatId, harness), ";"],
+    ...(semanticPaneId === undefined
+      ? []
+      : ["set-option", "-p", ...at(pane), SEMANTIC_PANE_OPTION, semanticPaneId, ";"]),
+    ...["display-message", "-p", ...at(pane)],
+    "chat #{session_id} #{window_id} #{pane_id} #{?pane_dead,dead,#{pane_pid}}",
+  ];
+}
+type MarkedChat = Pick<CreateChatPaneOptions, "chatId" | "harness" | "semanticPaneId">;
+
+function markedPane(output: string): ChatPaneResult | null {
+  const match = /^chat (\$\d+) (@\d+) (%\d+) (\S*)$/mu.exec(output);
+  if (!match) return null;
+  const [, session = "", window = "", pane = "", pid = ""] = match;
+  return { session, window, pane, pid: PID.test(pid) ? Number(pid) : null };
+}
+
+const PANE_CHANGED = "chat-pane-changed";
+
 /**
- * Splits a pane (or opens a "Chat" window) running the chat's placeholder,
- * keeps the pane when its process exits (`remain-on-exit on`, so the daemon
- * can respawn it), and stamps `@tmux_ide_chat` with the placeholder's pid.
+ * Makes the pane of a chat: splits one, opens a "Chat" window, or takes a pane
+ * over (#922: the new-pane picker draws over a pane it just split). It runs the
+ * chat's placeholder, keeps the pane when that process exits (`remain-on-exit
+ * on`, so the daemon can respawn it), and has `@tmux_ide_chat` with its pid.
+ *
+ * tmux gets all of it in one command line, so there is never half a chat pane.
+ * Rejects with {@link TmuxOutcomeUnknownError} when nobody knows whether the
+ * pane was made; {@link findChatPane} then tells it later.
  */
-export function createChatPane(options: CreateChatPaneOptions): ChatPaneResult {
-  const { run, chatId, harness, target } = options;
+export async function createChatPane(options: CreateChatPaneOptions): Promise<ChatPaneResult> {
+  const { run, chatId, target } = options;
   const size = options.size ?? 50;
   if (!Number.isInteger(size) || size < 1 || size > 99)
     throw new IdeError("A chat pane's size is a percentage from 1 to 99.", {
       code: "CHAT_PANE_INVALID",
     });
-  // The pane starts on a holder, gets remain-on-exit, and only then runs the
-  // placeholder (respawn-pane -k). A placeholder that exits at once leaves a
-  // dead pane for the watcher to respawn, instead of taking the pane with it
-  // before a second tmux command could set the option.
   const launch = launchArgs(options.cwd, options.env, options.command);
-  if ("inPlace" in target) return takeOverPane(options, target, launch);
-  const format = "#{session_id}\t#{window_id}\t#{pane_id}";
-  const args =
+  let failure: unknown;
+  let output = "";
+  try {
+    output = await run(
+      "inPlace" in target
+        ? takeOverArgs(options, target, launch)
+        : newPaneArgs(options, target, size, launch),
+    );
+  } catch (cause) {
+    failure = sessionTmuxError(cause);
+    // Nobody took the command, so nothing can come of it.
+    if (failure instanceof TmuxError && failure.code === "TMUX_UNAVAILABLE")
+      throw new TmuxNotAnsweringError(failure, "no chat was started");
+    if (tmuxUnanswered(failure)) throw chatUnknown(failure);
+  }
+  const made = markedPane(output);
+  if (made) return made;
+  if (output.trim() === PANE_CHANGED)
+    throw new IdeError("The pane changed while the chat started, so it was left alone.", {
+      code: "CHAT_PANE_CREATE_FAILED",
+    });
+  // A hook of the user can fail or get in between once the pane is there.
+  const found = await findChatPane(run, options);
+  if (found) return found;
+  if ("inPlace" in target) await giveBack(run, target.pane, chatId, options.cwd);
+  throw (
+    failure ??
+    new IdeError("tmux did not start the chat placeholder.", { code: "CHAT_PANE_CREATE_FAILED" })
+  );
+}
+
+const chatUnknown = (cause: unknown): TmuxOutcomeUnknownError =>
+  new TmuxOutcomeUnknownError(cause, "the chat was started");
+
+function newPaneArgs(
+  options: CreateChatPaneOptions,
+  target: Exclude<ChatPaneTarget, { inPlace: true }>,
+  size: number,
+  launch: readonly string[],
+): string[] {
+  const made =
     "newWindow" in target
       ? ["new-window", "-t", `${target.session}:`, "-n", "Chat"]
       : [
-          "split-window",
-          options.split === "down" ? "-v" : "-h",
-          "-t",
-          `${target.session}:${target.window}.${target.sourcePane}`,
-          "-l",
-          `${size}%`,
+          ...["split-window", options.split === "down" ? "-v" : "-h"],
+          ...["-t", `${target.session}:${target.window}.${target.sourcePane}`],
+          ...["-l", `${size}%`],
         ];
-  args.push("-P", "-F", format, "-c", options.cwd, ...PANE_HOLDER);
-  const [session, window, pane] = run(args).trim().split("\t");
-  if (!PANE_ID.test(pane ?? "") || session !== target.session || !/^@\d+$/u.test(window ?? ""))
-    throw new IdeError("tmux did not return the created chat pane.", {
-      code: "CHAT_PANE_CREATE_FAILED",
-    });
-  run(["set-option", "-p", "-t", pane!, "remain-on-exit", "on"]);
-  const pid = run(respawnArgs(pane!, launch, true)).trim();
-  if (!PID.test(pid)) {
-    run(["kill-pane", "-t", pane!]);
-    throw new IdeError("tmux did not start the chat placeholder.", {
-      code: "CHAT_PANE_CREATE_FAILED",
-    });
-  }
-  run(stampArgs(pane!, Number(pid), chatId, harness));
-  return { pane: pane!, session: session!, window: window!, pid: Number(pid) };
+  // Only the new pane runs this chat: another one is never marked.
+  return [
+    ...[...made, ...launch, ";"],
+    ...["if-shell", "-F", runsChat(options.chatId), tmuxCommandLine(markArgs(null, options))],
+  ];
+}
+
+/** The pane keeps its id and options. Only while its process is the one that was looked at. */
+function takeOverArgs(
+  options: CreateChatPaneOptions,
+  target: Extract<ChatPaneTarget, { inPlace: true }>,
+  launch: readonly string[],
+): string[] {
+  const { pane, pid } = target;
+  const same = `#{==:#{pane_pid}#{${CHAT_PANE_OPTION}},${pid}}`;
+  const take = [
+    // Before the placeholder runs: one that exits at once keeps its pane.
+    ...["set-option", "-p", "-t", pane, "remain-on-exit", "on", ";"],
+    ...["respawn-pane", "-k", "-t", pane, ...launch, ";"],
+    ...markArgs(pane, options),
+  ];
+  return [
+    ...["if-shell", "-F", "-t", pane, same],
+    ...[tmuxCommandLine(take), tmuxCommandLine(["display-message", "-p", PANE_CHANGED])],
+  ];
 }
 
 /**
- * Runs the chat's placeholder in an existing pane (#922: the new-pane picker
- * draws over a pane it just split). The pane keeps its id and options; a
- * placeholder that can't start gives the pane a shell back.
+ * The pane that runs a chat's placeholder, marked as its pane, or null when no
+ * pane does. Rejects with {@link TmuxOutcomeUnknownError} without an answer.
  */
-function takeOverPane(
-  options: CreateChatPaneOptions,
-  target: { session: string; window: string; pane: string },
-  launch: readonly string[],
-): ChatPaneResult {
-  const { run, chatId, harness } = options;
-  run(["set-option", "-p", "-t", target.pane, "remain-on-exit", "on"]);
-  let pid: string;
-  try {
-    pid = run(respawnArgs(target.pane, launch, true)).trim();
-  } catch {
-    pid = "";
-  }
-  if (!PID.test(pid)) {
-    giveBack(run, target.pane, chatId, options.cwd);
-    throw new IdeError("tmux did not start the chat placeholder.", {
-      code: "CHAT_PANE_CREATE_FAILED",
-    });
-  }
-  run(stampArgs(target.pane, Number(pid), chatId, harness));
-  return { pane: target.pane, session: target.session, window: target.window, pid: Number(pid) };
+export async function findChatPane(run: TmuxRun, chat: MarkedChat): Promise<ChatPaneResult | null> {
+  const ask = async (args: readonly string[]): Promise<string | null> => {
+    try {
+      return await run(args);
+    } catch (cause) {
+      const error = sessionTmuxError(cause);
+      if (tmuxUnanswered(error)) throw chatUnknown(error);
+      return null;
+    }
+  };
+  const format = `#{?${runsChat(chat.chatId)},#{pane_id},-}`;
+  const listing = await ask(["list-panes", "-a", "-F", format]);
+  // No pane at all is no answer to which one it is.
+  if (!listing?.trim()) throw chatUnknown(new Error("it listed no pane at all"));
+  const pane = listing.split("\n").find((line) => PANE_ID.test(line));
+  if (pane === undefined) return null;
+  const marks = tmuxCommandLine(markArgs(pane, chat));
+  return markedPane(
+    (await ask(["if-shell", "-F", "-t", pane, runsChat(chat.chatId), marks])) ?? "",
+  );
 }
 
 /**
@@ -233,21 +297,15 @@ function takeOverPane(
  * process still runs, because the respawn never happened, is left as it is.
  * The shell is named, so tmux never reruns the placeholder (#922 review N3).
  */
-function giveBack(run: TmuxRun, pane: string, chatId: ChatId, cwd: string): void {
+async function giveBack(run: TmuxRun, pane: string, chatId: ChatId, cwd: string): Promise<void> {
   try {
-    run(["set-option", "-p", "-u", "-t", pane, "remain-on-exit"]);
-    const [dead = "", start = ""] = run([
-      "display-message",
-      "-p",
-      "-t",
-      pane,
-      "#{pane_dead}\t#{pane_start_command}",
-    ])
-      .replace(/\n$/u, "")
-      .split("\t");
-    if (dead !== "1" && !start.includes(`chat ${chatId}`)) return;
-    const shell = run(["show-options", "-gqv", "default-shell"]).trim() || "/bin/sh";
-    run(["respawn-pane", "-k", "-t", pane, "-c", cwd, shell]);
+    const shell = (await run(["show-options", "-gqv", "default-shell"])).trim() || "/bin/sh";
+    const own = ["set-option", "-p", "-u", "-t", pane, "remain-on-exit"];
+    await run([
+      ...["if-shell", "-F", "-t", pane, `#{||:#{pane_dead},${runsChat(chatId)}}`],
+      tmuxCommandLine([...own, ";", "respawn-pane", "-k", "-t", pane, "-c", cwd, shell]),
+      tmuxCommandLine(own),
+    ]);
   } catch {
     // The pane is gone; nothing to give back.
   }
@@ -293,10 +351,7 @@ export interface ChatPaneTickReport {
 }
 
 export interface ChatPaneWatcherOptions {
-  /** For `discover`, and for the passes without a `runAsync`. */
   run: TmuxRun;
-  /** What the passes use, so that they never block the daemon's thread. */
-  runAsync?: TmuxRunAsync;
   command(chatId: ChatId): readonly string[];
   env(chatId: ChatId): Readonly<Record<string, string>>;
   cwd(chatId: ChatId): string;
@@ -371,7 +426,7 @@ export class ChatPaneWatcher {
    * can change, so it judges only what was tracked when it asked and still is.
    */
   async tick(): Promise<ChatPaneTickReport> {
-    const run = this.options.runAsync ?? (async (args) => this.options.run(args));
+    const { run } = this.options;
     const report: ChatPaneTickReport = { respawned: [], closed: [], failed: [] };
     if (this.tracked.size === 0) return report;
     const asked = [...this.tracked];
@@ -447,11 +502,14 @@ export class ChatPaneWatcher {
   /**
    * Every pane carrying a well-formed chat stamp, dead or alive, without the
    * pid tie: after a daemon restart a dead placeholder still marks a chat
-   * whose pane the user kept. The caller tracks the ones it restores.
+   * whose pane the user kept. The caller tracks the ones it restores. Rejects
+   * when tmux does not answer, or lists no pane at all.
    */
-  discover(): DiscoveredChatPane[] {
+  async discover(): Promise<DiscoveredChatPane[]> {
     const found: DiscoveredChatPane[] = [];
-    for (const listed of parsePanes(this.options.run(LIST_ARGS)).values()) {
+    const panes = parsePanes(await this.options.run(LIST_ARGS));
+    if (panes.size === 0) throw new Error("tmux listed no pane at all");
+    for (const listed of panes.values()) {
       const stamp = stampedChat(listed.option);
       if (stamp === null) continue;
       found.push({

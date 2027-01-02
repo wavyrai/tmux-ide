@@ -6,6 +6,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
 import type { ChatId } from "./chat-model.js";
 import { ChatRuntime, type ChatTmuxServer } from "./chat-runtime.js";
+import { chatPaneAnswer, startsPlaceholder } from "./__fixtures__/fake-chat-tmux.js";
 import { ChatService } from "./chat-service.js";
 import { formatChatOption } from "../terminal/protocol/chat-option.ts";
 
@@ -38,17 +39,17 @@ afterAll(() => {
 function fakeServer(identity: string) {
   const fake = {
     calls: [] as string[][],
-    panes: "",
+    panes: "%1\t0\t99\t\n",
     alive: true,
     /** What runs in front in pane %1, read at each look. */
     front: () => "vim",
     tmux: {
       identity,
-      run: (args: readonly string[]) => {
+      run: async (args: readonly string[]) => {
         if (!fake.alive) throw new Error(`server ${identity} is gone`);
         fake.calls.push([...args]);
-        if (args[0] === "split-window") return "$1\t@2\t%7\n";
-        if (args[0] === "respawn-pane") return "4242\n";
+        if (args[0] === "split-window") return chatPaneAnswer("%7", 4242);
+        if (startsPlaceholder(args)) return chatPaneAnswer("%1", 4242);
         if (args[0] === "list-panes") return fake.panes;
         if (args[0] === "display-message")
           return `$1\t@2\t%1\t/tmp\t/tmp\t${fake.front()}\t\t\t99\t\n`;
@@ -140,7 +141,7 @@ describe("the chat runtime's tmux server", () => {
     expect(b.service.list()).toEqual([]);
 
     const server = fakeServer("1:100");
-    b.runtime.useServer(server.tmux);
+    await b.runtime.useServer(server.tmux);
     expect(await b.chat()).toMatchObject({ ok: true, pane: "%7" });
   });
 
@@ -162,7 +163,7 @@ describe("the chat runtime's tmux server", () => {
     await settled();
     expect(old.writes().some((args) => args.join(" ").includes("working:1000"))).toBe(true);
     old.alive = false;
-    b.runtime.useServer(next.tmux);
+    await b.runtime.useServer(next.tmux);
 
     expect(b.service.get(created.chatId)).toBeNull();
     expect(b.runtime.isBoundChatPane(created.chatId, 4242)).toBe(false);
@@ -190,7 +191,7 @@ describe("the chat runtime's tmux server", () => {
     expect(await b.chat()).toMatchObject({ ok: false, stage: "pane" });
     expect(b.service.list()).toEqual([]);
 
-    b.runtime.useServer(next.tmux);
+    await b.runtime.useServer(next.tmux);
     expect(await b.chat()).toMatchObject({ ok: true, pane: "%7" });
   });
 
@@ -210,7 +211,7 @@ describe("the chat runtime's tmux server", () => {
     const created = await b.chat();
     if (!created.ok) throw new Error(created.reason);
     again.show(created.chatId);
-    b.runtime.useServer(again.tmux);
+    await b.runtime.useServer(again.tmux);
     await b.runtime.panes.tick();
     expect(b.runtime.panes.trackedPane(created.chatId)).toBe("%7");
 
@@ -250,7 +251,7 @@ describe("the chat runtime's tmux server", () => {
       let looks = 0;
       old.front = () => {
         looks += 1;
-        if (looks === 2 && replaced) b.runtime.useServer(next.tmux);
+        if (looks === 2 && replaced) void b.runtime.useServer(next.tmux);
         return looks === 1 ? "locale" : "zsh";
       };
       next.front = () => "zsh";
@@ -261,8 +262,7 @@ describe("the chat runtime's tmux server", () => {
       if (replaced) await expect(created).rejects.toMatchObject({ code: "pane_creation_failed" });
       else await expect(created).resolves.toMatchObject({ pane: "%1" });
       expect(looks).toBeGreaterThanOrEqual(2);
-      const respawns = (server: typeof old) =>
-        server.calls.filter(([command]) => command === "respawn-pane").length;
+      const respawns = (server: typeof old) => server.calls.filter(startsPlaceholder).length;
       expect(respawns(old)).toBe(replaced ? 0 : 1);
       expect(next.writes()).toEqual([]);
     },
@@ -280,7 +280,7 @@ describe("the chat runtime's tmux server", () => {
     const b = await bench(null, a.dir);
     b.record(created.chatId);
     expect(b.service.get(created.chatId)).toBeNull();
-    b.runtime.useServer(server.tmux);
+    await b.runtime.useServer(server.tmux);
     expect(b.service.get(created.chatId)).not.toBeNull();
     expect(b.runtime.panes.trackedPane(created.chatId)).toBe("%7");
     expect(server.writes().some((args) => args.join(" ").includes("@agent_state"))).toBe(true);
