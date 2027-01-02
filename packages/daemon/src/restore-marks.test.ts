@@ -6,6 +6,7 @@ import {
   staysIdle,
   waitsAtPrompt,
   workDone,
+  workOfIdle,
 } from "./restore-marks.ts";
 
 const target = { client: "/opt/my tmux/tmux", socketPath: "/tmp/s", retry: "tmux-ide restore" };
@@ -94,6 +95,18 @@ describe("a session that nobody uses", () => {
     expect(await looks(null)).toBe(false);
   });
 
+  it("has the work of every pane, or none when a pane is busy or can't be read", () => {
+    const table = ["42 7 Ss+ -zsh", "43 7 Ss+ -zsh", "44 7 Ss+ -zsh", "50 44 S+ vim"];
+    const work = (pids: readonly string[]) => `work of ${pids.join(" and ")}`;
+    expect(workOfIdle(["42\t", "43\t"], table, "zsh", work)).toBe("work of 42 and 43");
+    for (const panes of [[], ["42\t", "44\t"], ["42\t", "43\tvim"], ["42\t", "45\t"]])
+      expect(workOfIdle(panes, table, "zsh", work)).toBeNull();
+    const unread = () => {
+      throw new Error("ps did not answer");
+    };
+    expect(workOfIdle(["42\t"], table, "zsh", unread)).toBeNull();
+  });
+
   it("is told from a loop of short programs by the work of its shell", async () => {
     const shell = (script: string) => {
       const child = spawn("/bin/sh", ["-c", script], { stdio: ["pipe", "ignore", "ignore"] });
@@ -109,5 +122,6 @@ describe("a session that nobody uses", () => {
     await second();
     expect(workDone([waits])).toBe(before.waits);
     expect(workDone([loops])).not.toBe(before.loops);
+    for (const pid of [waits, loops]) expect(workDone([waits, loops])).toContain(pid);
   });
 });

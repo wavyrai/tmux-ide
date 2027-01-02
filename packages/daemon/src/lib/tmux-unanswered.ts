@@ -14,11 +14,15 @@ const NO_REASON = new Set([
 /** A server runs, or can still run, but nobody gets an answer from it. */
 export class TmuxNotAnsweringError extends Error {
   constructor(cause: unknown, nothing = "nothing was started") {
-    const [why = ""] = String((cause as Error).message).split("\n");
+    const [why = "", ...advice] = String((cause as Error).message).split("\n");
     const unsaid = !why || NO_REASON.has(why) || cause instanceof TmuxReadStopped;
     const reason = unsaid ? "" : `: ${why.replace(/\.$/u, "")}`;
+    // The command says it in full, with what a person can do.
+    const more = advice.length
+      ? `, or run "tmux-ide start" in the project's folder to see what you can do`
+      : "";
     super(
-      `tmux does not answer, so ${nothing}${reason}. Your sessions can still be there. Try again when tmux answers.`,
+      `tmux does not answer, so ${nothing}${reason}. Your sessions can still be there. Try again when tmux answers${more}.`,
       { cause },
     );
     this.name = "TmuxNotAnsweringError";

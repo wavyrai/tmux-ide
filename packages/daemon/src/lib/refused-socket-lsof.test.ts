@@ -54,31 +54,57 @@ it.each([
       }) as never);
     lsof(null);
     expect(await look()).toBe("nobody");
-    lsof(Object.assign(new Error("lsof"), asyncEnd));
+    for (let asked = 0; asked < (late ? 2 : 1); asked += 1)
+      lsof(Object.assign(new Error("lsof"), asyncEnd));
     expect(await look()).toEqual(answer);
   },
 );
 
-// With Node's own limit the list is then empty or cut off, and a second server can start.
-it("doesn't trust an lsof that answered in time while this process was busy", async () => {
+/** A socket's file, and the list of an lsof that names another one at once and this one later. */
+function heldSocket() {
   const folder = mkdtempSync(join(tmpdir(), "refused-lsof-"));
   onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
   const socket = join(folder, "s.sock");
   writeFileSync(socket, "");
-  const real = await vi.importActual<typeof import("node:child_process")>("node:child_process");
-  // The same call, but of a program that names another socket at once and the right one later.
   const list = `printf 'p1\\ncother\\nn/tmp/other\\n'; sleep 0.2; printf 'p42\\nctmux\\nn${socket}\\n'`;
+  return { socket, list };
+}
+/** The next lsof is this script, run as lsof would be. `busy` is for how long this process then is. */
+async function nextLsof(script: string, busy = 0) {
+  const real = await vi.importActual<typeof import("node:child_process")>("node:child_process");
   vi.mocked(execFile).mockImplementationOnce(((_: string, __: string[], ...rest: never[]) => {
-    const child = real.execFile("/bin/sh", ["-c", list], ...(rest as unknown as [object]));
-    // Busy from the first line until after the limit of 2 s.
-    child.stdout?.once("data", () =>
-      setImmediate(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2_500)),
-    );
+    const child = real.execFile("/bin/sh", ["-c", script], ...(rest as unknown as [object]));
+    if (busy)
+      child.stdout?.once("data", () =>
+        setImmediate(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, busy)),
+      );
     return child;
   }) as never);
-  const probe = { ...asyncRefusalProbe, platform: "darwin" as const };
-  expect(await withoutWaiting(lookForHolder(socket, probe))).toEqual({
-    unclear: "lsof did not answer within 2 s",
-    late: true,
-  });
+}
+const look = (socket: string) =>
+  withoutWaiting(lookForHolder(socket, { ...asyncRefusalProbe, platform: "darwin" }));
+const LATE = { unclear: "lsof did not answer within 2 s", late: true };
+
+// With Node's own limit the list is then empty or cut off, and a second server can start.
+it("asks once more when lsof answered in time but this process was busy", async () => {
+  const { socket, list } = heldSocket();
+  await nextLsof(list, 2_500);
+  await nextLsof(list);
+  expect(await look(socket)).toEqual({ pid: 42, program: "tmux" });
+  await nextLsof(list, 2_500);
+  await nextLsof(list, 1_000);
+  expect(await look(socket)).toEqual(LATE);
+}, 20_000);
+
+it("waits hardly longer for an lsof that never answers, and asks no third time", async () => {
+  const { socket } = heldSocket();
+  vi.mocked(execFile).mockClear();
+  await nextLsof("sleep 30");
+  await nextLsof("sleep 30");
+  const asked = performance.now();
+  expect(await look(socket)).toEqual(LATE);
+  expect(performance.now() - asked).toBeLessThan(3_500);
+  expect(execFile).toHaveBeenCalledTimes(2);
+  // One network disk that hangs holds it up without -b.
+  for (const [, args] of vi.mocked(execFile).mock.calls) expect(args).toContain("-b");
 }, 20_000);
