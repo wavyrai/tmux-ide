@@ -327,9 +327,9 @@ interface TrackedPane {
  * Keeps each tracked chat's placeholder pane alive and reports a pane that is
  * gone as the user closing the chat. A dead pane (kept by `remain-on-exit`)
  * is respawned with the same command and environment and stamped again with
- * the new pid. Only a listing that succeeds and lacks the pane, or shows it
+ * the new pid. Only a listing of other panes that lacks this one, or shows it
  * carrying another chat's stamp, counts as closed: an unreachable tmux server
- * closes nothing.
+ * or an empty listing closes nothing.
  */
 export class ChatPaneWatcher {
   private readonly tracked = new Map<ChatId, TrackedPane>();
@@ -376,6 +376,8 @@ export class ChatPaneWatcher {
     if (this.tracked.size === 0) return report;
     const asked = [...this.tracked];
     const panes = parsePanes(await run(LIST_ARGS));
+    // The chats' own panes were there. An answer without any pane says nothing about them.
+    if (panes.size === 0) throw new Error("tmux listed no pane at all");
     for (const [chatId, entry] of asked) {
       if (this.stopped) break;
       if (this.tracked.get(chatId) !== entry) continue;

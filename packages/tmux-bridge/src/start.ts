@@ -1,4 +1,10 @@
-import { execFile, execFileSync, spawn, type ExecFileSyncOptions } from "node:child_process";
+import {
+  execFile,
+  execFileSync,
+  spawn,
+  type ChildProcessWithoutNullStreams,
+  type ExecFileSyncOptions,
+} from "node:child_process";
 import { TmuxError } from "./errors.ts";
 import { tmuxArguments } from "./literal-argument.ts";
 import {
@@ -17,7 +23,7 @@ import { inTurn, value, withoutWaiting, type Steps } from "./steps.ts";
 
 /**
  * The one entry that starts tmux (#1198). Every call names its server, ends
- * within a limit, and fails with a `TmuxError`.
+ * within a limit unless its comment says otherwise, and fails with a `TmuxError`.
  *
  * Two rules for callers. A call that ran into its limit never means "not
  * there": ask with {@link askTmux} when that matters. And a change that ran
@@ -236,8 +242,9 @@ interface AsyncOptions extends Limit {
 
 /**
  * {@link changeTmux}, or a question, without holding up the process. A refusal isn't explained.
- * It settles when the client is gone, but doesn't wait for a program that the client left behind
- * with its output open (#839). The cause of a failure has what the client printed.
+ * It settles when the client is gone and its output is closed. For a program that the client left
+ * behind with that output open it waits until the limit or `signal`, never longer (#839). The cause
+ * of a failure has what the client printed.
  */
 export function changeTmuxAsync(
   server: TmuxServer,
@@ -255,6 +262,24 @@ export function changeTmuxAsync(
   return started(server, args, line, limitMs, { signal, input, maxOutput, cwd });
 }
 
+/**
+ * Waits until tmux ends the client by itself, as with `wait-for`, or until `signal`. The one call
+ * here without a limit: only `signal` stops it, and that is no failure. The client is gone then.
+ */
+export async function waitForTmux(
+  server: TmuxServer,
+  args: readonly string[],
+  signal: AbortSignal,
+): Promise<void> {
+  const line = commandLine(server, args, readable(false));
+  try {
+    // 0 is no limit.
+    await started(server, args, line, 0, { signal });
+  } catch (error) {
+    if (!signal.aborted) throw error;
+  }
+}
+
 /** Starts it with `line`; an error names `args`. */
 function started(
   server: TmuxProgram,
@@ -268,25 +293,33 @@ function started(
   if (signal?.aborted) return Promise.reject(cancelled());
   return new Promise((resolve, reject) => {
     const failed = (error: unknown) => reject(startError(server, args, limitMs, error));
-    const options = { ...callOptions(server, limitMs, maxOutput), cwd };
-    let stopped = false;
+    // Not Node's own limit. It first throws away the output that it hasn't read, and when the
+    // client had ended with 0 by then, calls that a success. A list then looks empty.
+    const options = { ...callOptions(server, 0, maxOutput), cwd };
+    let stopped: "cancelled" | "limit" | undefined;
+    let limit: ReturnType<typeof setTimeout> | undefined;
     try {
       const child = execFile(server.executable, line, options, (error, stdout, stderr) => {
-        signal?.removeEventListener("abort", stop);
+        clearTimeout(limit);
+        signal?.removeEventListener("abort", cancel);
         // Bun leaves what tmux printed out of the error.
         const cause = error && Object.assign(error, { stdout, stderr });
-        if (stopped) reject(cancelled(cause));
+        if (stopped === "cancelled") reject(cancelled(cause));
+        else if (stopped)
+          failed(Object.assign(cause ?? new Error(), { stdout, stderr, killed: true }));
         else if (cause) failed(cause);
         else resolve(stdout);
       });
-      // As Node does at the limit. Its own `signal` settles before the client is gone.
-      const stop = () => {
-        stopped = true;
+      // Node's own `signal` settles before the client is gone.
+      const stop = (why: typeof stopped) => {
+        stopped ??= why;
         child.stdout?.destroy();
         child.stderr?.destroy();
         child.kill("SIGKILL");
       };
-      signal?.addEventListener("abort", stop, { once: true });
+      const cancel = () => stop("cancelled");
+      signal?.addEventListener("abort", cancel, { once: true });
+      if (limitMs > 0) limit = setTimeout(() => stop("limit"), limitMs);
       // The client can end without reading it; its exit says what happened.
       child.stdin?.once("error", () => undefined);
       child.stdin?.end(input);
@@ -350,6 +383,25 @@ export function openTmuxAside(server: TmuxServer, args: readonly string[]): void
   // Without a listener a missing program would end this process (#1258).
   child.once("error", () => undefined);
   child.unref();
+}
+
+/**
+ * A client that stays and talks with us through its three pipes, as in control
+ * mode. It has no limit and isn't ended for its caller, who also listens for
+ * "error": on the process, for a program that can't start, and on each pipe.
+ * tmux's own options, such as `-C`, go first in `args`.
+ */
+export function openTmuxPipes(
+  server: TmuxServer,
+  args: readonly string[],
+): ChildProcessWithoutNullStreams {
+  const line = commandLine(server, args, readable(false));
+  try {
+    return spawn(server.executable, line, { env: server.environment, stdio: "pipe" });
+  } catch (error) {
+    // Thrown at once for a file that the system can't run.
+    throw startError(server, args, 0, error);
+  }
 }
 
 /**

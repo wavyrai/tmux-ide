@@ -32,9 +32,10 @@ export function tmuxCallOf(line: readonly string[]): {
 
 /**
  * Asks tmux without holding up the daemon, within a limit and until `signal`.
- * It settles when the client is gone, never waiting for a program that still
- * has its output open (#839). A failure is Node's error, with the start of what
- * the client wrote (`stdout`, `stderr`), or {@link TmuxReadStopped}.
+ * It settles when the client is gone and its output is closed; for a program
+ * that still has that output open it waits no longer than the limit (#839). A
+ * failure is Node's error, with the start of what the client wrote (`stdout`,
+ * `stderr`), or {@link TmuxReadStopped}.
  */
 export async function boundedTmuxRead(
   executable: string,

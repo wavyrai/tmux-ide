@@ -573,7 +573,11 @@ var init_refused_socket = __esm({
 });
 
 // packages/tmux-bridge/src/start.ts
-import { execFile as execFile3, execFileSync as execFileSync3, spawn as spawn2 } from "node:child_process";
+import {
+  execFile as execFile3,
+  execFileSync as execFileSync3,
+  spawn as spawn2
+} from "node:child_process";
 function readTmuxVersion(program, { limitMs = VERSION_LIMIT_MS } = {}) {
   try {
     return execFileSync3(program.executable, VERSION, {
@@ -673,28 +677,42 @@ function changeTmuxAsync(server, args, {
   const line = commandLine(server, args, readable(mayStartServer));
   return started(server, args, line, limitMs, { signal, input, maxOutput, cwd });
 }
+async function waitForTmux(server, args, signal) {
+  const line = commandLine(server, args, readable(false));
+  try {
+    await started(server, args, line, 0, { signal });
+  } catch (error) {
+    if (!signal.aborted) throw error;
+  }
+}
 function started(server, args, line, limitMs, { signal, input, maxOutput, cwd } = {}) {
   const cancelled = (cause) => new TmuxError(`${commandName(args)} was cancelled`, "TMUX_CANCELLED", { cause });
   if (signal?.aborted) return Promise.reject(cancelled());
   return new Promise((resolve48, reject) => {
     const failed = (error) => reject(startError(server, args, limitMs, error));
-    const options = { ...callOptions(server, limitMs, maxOutput), cwd };
-    let stopped2 = false;
+    const options = { ...callOptions(server, 0, maxOutput), cwd };
+    let stopped2;
+    let limit;
     try {
       const child = execFile3(server.executable, line, options, (error, stdout, stderr) => {
-        signal?.removeEventListener("abort", stop3);
+        clearTimeout(limit);
+        signal?.removeEventListener("abort", cancel);
         const cause = error && Object.assign(error, { stdout, stderr });
-        if (stopped2) reject(cancelled(cause));
+        if (stopped2 === "cancelled") reject(cancelled(cause));
+        else if (stopped2)
+          failed(Object.assign(cause ?? new Error(), { stdout, stderr, killed: true }));
         else if (cause) failed(cause);
         else resolve48(stdout);
       });
-      const stop3 = () => {
-        stopped2 = true;
+      const stop3 = (why) => {
+        stopped2 ??= why;
         child.stdout?.destroy();
         child.stderr?.destroy();
         child.kill("SIGKILL");
       };
-      signal?.addEventListener("abort", stop3, { once: true });
+      const cancel = () => stop3("cancelled");
+      signal?.addEventListener("abort", cancel, { once: true });
+      if (limitMs > 0) limit = setTimeout(() => stop3("limit"), limitMs);
       child.stdin?.once("error", () => void 0);
       child.stdin?.end(input);
     } catch (error) {
@@ -737,6 +755,14 @@ function openTmuxAside(server, args) {
   });
   child.once("error", () => void 0);
   child.unref();
+}
+function openTmuxPipes(server, args) {
+  const line = commandLine(server, args, readable(false));
+  try {
+    return spawn2(server.executable, line, { env: server.environment, stdio: "pipe" });
+  } catch (error) {
+    throw startError(server, args, 0, error);
+  }
 }
 function askTmux(server, args, probe = systemRefusalProbe, options = {}) {
   return inTurn(asking(server, args, probe, options, run));
@@ -1193,6 +1219,7 @@ __export(src_exports, {
   lostServer: () => lostServer,
   openTmux: () => openTmux,
   openTmuxAside: () => openTmuxAside,
+  openTmuxPipes: () => openTmuxPipes,
   quoted: () => quoted,
   readTmux: () => readTmux,
   readTmuxVersion: () => readTmuxVersion,
@@ -1222,6 +1249,7 @@ __export(src_exports, {
   tmuxArguments: () => tmuxArguments,
   tmuxProgramVersion: () => tmuxProgramVersion,
   tmuxTextArgument: () => tmuxTextArgument,
+  waitForTmux: () => waitForTmux,
   withTmuxLimit: () => withTmuxLimit
 });
 var init_src = __esm({
@@ -2732,8 +2760,7 @@ async function acquirePrivateOperationLock(lock, waitMs) {
     writeFileSync(join9(staging, name), `${process.pid}
 `, { flag: "wx", mode: 384 });
     while (true) {
-      if (attempted && Date.now() >= deadline)
-        throw new Error("timed out waiting for another private operation");
+      if (attempted && Date.now() >= deadline) throw timedOut();
       attempted = true;
       try {
         const existing = lstatSync8(lock);
@@ -2798,8 +2825,7 @@ async function acquirePrivateOperationLock(lock, waitMs) {
       } catch (error) {
         if (code(error) !== "ENOENT") throw error;
       }
-      if (Date.now() >= deadline)
-        throw new Error("timed out waiting for another private operation");
+      if (Date.now() >= deadline) throw timedOut();
       await new Promise(
         (resolve48) => setTimeout(resolve48, Math.min(50, Math.max(0, deadline - Date.now())))
       );
@@ -2811,9 +2837,14 @@ async function acquirePrivateOperationLock(lock, waitMs) {
     if (!published) cleanStaging(staging, name, stagingWitness, failed);
   }
 }
+var LOCK_TIMED_OUT, timedOut;
 var init_private_operation_lock = __esm({
   "packages/daemon/src/lib/private-operation-lock.ts"() {
     "use strict";
+    LOCK_TIMED_OUT = "PRIVATE_OPERATION_LOCK_TIMED_OUT";
+    timedOut = () => Object.assign(new Error("timed out waiting for another private operation"), {
+      code: LOCK_TIMED_OUT
+    });
   }
 });
 
@@ -19633,15 +19664,15 @@ function updaterPanes(run2) {
     return [{ paneId, panePid, recorded: recorded2, start: start2 ?? "" }];
   });
 }
-function awaitUpdaterRecord(run2, spawn18 = updaterSpawnArgv(), limitMs = 3e3) {
+function awaitUpdaterRecord(run2, spawn17 = updaterSpawnArgv(), limitMs = 3e3) {
   const deadline = Date.now() + limitMs;
   const pause4 = new Int32Array(new SharedArrayBuffer(4));
-  while (updaterPanes(run2).some((pane) => !pane.recorded && !pane.start.includes(spawn18.at(-1)))) {
+  while (updaterPanes(run2).some((pane) => !pane.recorded && !pane.start.includes(spawn17.at(-1)))) {
     if (Date.now() >= deadline) return;
     Atomics.wait(pause4, 0, 0, 50);
   }
 }
-function replaceOtherUpdater(run2, version, spawn18 = updaterSpawnArgv()) {
+function replaceOtherUpdater(run2, version, spawn17 = updaterSpawnArgv()) {
   if (version === "unknown") return;
   const updater = updaterPanes(run2).find((pane) => pane.recorded);
   if (!updater) return;
@@ -19653,7 +19684,7 @@ function replaceOtherUpdater(run2, version, spawn18 = updaterSpawnArgv()) {
       // Another client may have replaced it by now, in this same pane.
       `#{==:#{${UPDATER_PID_OPTION}},${recorded2}}`,
       commands(
-        command2(["respawn-pane", "-k", "-t", paneId, spawn18.at(-1)]),
+        command2(["respawn-pane", "-k", "-t", paneId, spawn17.at(-1)]),
         FORGET,
         // Until ours has recorded itself.
         set(UPDATER_IDLE_OPTION, "1")
@@ -19686,7 +19717,7 @@ var init_chrome_updater_owner = __esm({
     set = (option, value2) => command2(["set-option", "-s", option, value2]);
     unset = (option) => command2(["set-option", "-suq", option]);
     FORGET = commands(unset(UPDATER_PID_OPTION), unset(UPDATER_VERSION_OPTION));
-    startUpdaterArgv = (spawn18 = updaterSpawnArgv()) => when(NO_UPDATER_SESSION, command2(spawn18));
+    startUpdaterArgv = (spawn17 = updaterSpawnArgv()) => when(NO_UPDATER_SESSION, command2(spawn17));
     mark = (target2, option) => command2(["set-option", "-t", target2, option, "1"]);
     watchForAppArgv = (target2) => when(
       "1",
@@ -19706,7 +19737,7 @@ var init_chrome_updater_owner = __esm({
       command2(["set-option", "-u", "-t", target2, ADOPTED_OPTION]),
       target2
     );
-    resumeUpdaterArgv = (spawn18 = updaterSpawnArgv()) => when(`#{&&:#{${UPDATER_IDLE_OPTION}},${NO_UPDATER_SESSION}}`, command2(spawn18));
+    resumeUpdaterArgv = (spawn17 = updaterSpawnArgv()) => when(`#{&&:#{${UPDATER_IDLE_OPTION}},${NO_UPDATER_SESSION}}`, command2(spawn17));
     stopUnneededUpdaterArgv = () => when(
       `#{&&:#{==:${ANY_WATCHED},},${NOT_LAST_SESSION}}`,
       commands(
@@ -34065,7 +34096,6 @@ var init_tmux_interaction_retention = __esm({
 });
 
 // packages/daemon/src/lib/tmux-external-interaction-observer.ts
-import { execFile as execFile9 } from "node:child_process";
 import { z as z105 } from "zod";
 function processIsAlive(pid) {
   try {
@@ -34093,64 +34123,21 @@ function ownedHookInstalled(output, hookName, bufferName) {
   }
   return false;
 }
-function socketArguments(authority2) {
-  return authority2.socketSelector.kind === "path" ? ["-S", authority2.socketSelector.path] : ["-L", authority2.socketSelector.name];
-}
 function tmuxInteractionWaitCommand(bufferName, channel) {
   const option = tmuxInteractionOption(bufferName);
   if (!/^[A-Za-z0-9._-]{1,300}$/u.test(channel)) throw new TypeError("Invalid observer channel");
   return ["if-shell", "-F", `#{==:#{${option}},}`, `wait-for '${channel}'`];
 }
-function defaultWaiter(authority2, bufferName) {
-  const prefix = socketArguments(authority2);
-  return (channel, signal) => waitForBlockingTmuxClient(
-    authority2.executablePath,
-    [...prefix, ...tmuxInteractionWaitCommand(bufferName, channel)],
+function interactionWaiter({ executablePath: executable, socketSelector }, bufferName) {
+  return (channel, signal) => waitForTmux(
+    {
+      executable,
+      environment: tmuxClientEnvironment(process.env, executable),
+      select: socketSelector.kind === "path" ? ["-S", socketSelector.path] : ["-L", socketSelector.name]
+    },
+    tmuxInteractionWaitCommand(bufferName, channel),
     signal
   );
-}
-function waitForBlockingTmuxClient(executable, args, signal, killGraceMs = BLOCKING_CLIENT_KILL_GRACE_MS) {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve48, reject) => {
-    let settled = false;
-    let failure4 = null;
-    let escalation = null;
-    const child = execFile9(
-      executable,
-      [...args],
-      {
-        encoding: "utf8",
-        windowsHide: true,
-        env: tmuxClientEnvironment(process.env, executable)
-      },
-      (error) => {
-        failure4 ??= error;
-      }
-    );
-    const settle = () => {
-      if (settled) return;
-      settled = true;
-      if (escalation) clearTimeout(escalation);
-      signal.removeEventListener("abort", cancel);
-      if (!failure4 || signal.aborted) resolve48();
-      else reject(failure4);
-    };
-    const cancel = () => {
-      if (escalation) return;
-      child.kill("SIGTERM");
-      escalation = setTimeout(() => child.kill("SIGKILL"), killGraceMs);
-    };
-    signal.addEventListener("abort", cancel, { once: true });
-    child.once("error", (error) => {
-      failure4 ??= error;
-      settle();
-    });
-    child.once("exit", (code2, exitSignal) => {
-      if (code2 !== 0 && !failure4)
-        failure4 = new Error(`tmux wait client ended with ${exitSignal ?? `code ${String(code2)}`}`);
-      settle();
-    });
-  });
 }
 function abortableDelay(milliseconds, signal) {
   if (signal.aborted) return Promise.resolve();
@@ -34226,10 +34213,11 @@ function ownedHooks(output, hookName) {
   }
   return hooks;
 }
-var HOOK_MARKER, OWNED_HOOK_MARKER, OWNER_NAME, OWNER_RECORD, liveLocalObservers, FIELD_SEPARATOR, EVENT_SEPARATOR2, RUNTIME_PANE, RETRY_MS, RETIRE_LIMIT_MS, DEFAULT_HOOK_HEALTHCHECK_SCHEDULE, BLOCKING_CLIENT_KILL_GRACE_MS, TmuxExternalInteractionObserver;
+var HOOK_MARKER, OWNED_HOOK_MARKER, OWNER_NAME, OWNER_RECORD, liveLocalObservers, FIELD_SEPARATOR, EVENT_SEPARATOR2, RUNTIME_PANE, RETRY_MS, RETIRE_LIMIT_MS, DEFAULT_HOOK_HEALTHCHECK_SCHEDULE, TmuxExternalInteractionObserver;
 var init_tmux_external_interaction_observer = __esm({
   "packages/daemon/src/lib/tmux-external-interaction-observer.ts"() {
     "use strict";
+    init_src();
     init_tmux_client_execution();
     init_src2();
     init_src2();
@@ -34255,7 +34243,6 @@ var init_tmux_external_interaction_observer = __esm({
       // `set-hook -gu`) can take them away; that is then noticed within 5 minutes.
       maxMs: 3e5
     });
-    BLOCKING_CLIENT_KILL_GRACE_MS = 250;
     TmuxExternalInteractionObserver = class {
       #daemonInstanceId;
       #registry;
@@ -34307,7 +34294,7 @@ var init_tmux_external_interaction_observer = __esm({
         this.#diagnostics = options.diagnostics ?? null;
         this.#io = {
           runTmux: options.io?.runTmux ?? createPinnedWorkspaceTmuxAsyncRunner(options.tmuxAuthority),
-          waitForSignal: options.io?.waitForSignal ?? defaultWaiter(options.tmuxAuthority, this.#bufferName),
+          waitForSignal: options.io?.waitForSignal ?? interactionWaiter(options.tmuxAuthority, this.#bufferName),
           delay: options.io?.delay ?? abortableDelay
         };
       }
@@ -42483,7 +42470,7 @@ var init_session_monitor = __esm({
 });
 
 // packages/daemon/src/lib/daemon-session-monitor.ts
-import { execFile as execFile10 } from "node:child_process";
+import { execFile as execFile9 } from "node:child_process";
 function parseDaemonMonitorPanes(raw) {
   if (!raw) return [];
   return raw.split("\n").map((line) => {
@@ -42501,7 +42488,7 @@ function parseDaemonMonitorPanes(raw) {
 }
 function execMonitorCommandAsync(executable, args, signal) {
   return new Promise((resolve48, reject) => {
-    execFile10(
+    execFile9(
       executable,
       [...args],
       { encoding: "utf8", maxBuffer: 1024 * 1024, signal },
@@ -44920,12 +44907,12 @@ var init_tmux_server_generation_runner = __esm({
 });
 
 // packages/daemon/src/lib/native-journal-control-connection.ts
-import { spawn as spawn5 } from "node:child_process";
 import { isAbsolute as isAbsolute19 } from "node:path";
 var MAX_REPLY_BYTES, NativeJournalControlConnection;
 var init_native_journal_control_connection = __esm({
   "packages/daemon/src/lib/native-journal-control-connection.ts"() {
     "use strict";
+    init_src();
     init_tmux_client_execution();
     init_src2();
     init_control2();
@@ -44968,13 +44955,14 @@ var init_native_journal_control_connection = __esm({
         if (/[\0\r\n]/u.test(address) || (selector.kind === "path" ? !isAbsolute19(address) : !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u.test(address)))
           throw new Error("Invalid native journal socket authority");
         const lines2 = await this.#receive(0, 2, signal, () => {
-          const child = spawn5(
-            this.#authority.executablePath,
-            ["-N", "-C", selector.kind === "path" ? "-S" : "-L", address, "tmux-ide-events", "-P"],
+          const executable = this.#authority.executablePath;
+          const child = openTmuxPipes(
             {
-              stdio: ["pipe", "pipe", "pipe"],
-              env: tmuxClientEnvironment(process.env, this.#authority.executablePath)
-            }
+              executable,
+              environment: tmuxClientEnvironment(process.env, executable),
+              select: [selector.kind === "path" ? "-S" : "-L", address]
+            },
+            ["-C", "tmux-ide-events", "-P"]
           );
           this.#process = child;
           this.#exited = new Promise((resolve48) => {
@@ -49437,7 +49425,7 @@ var init_tmux_server_owners = __esm({
 });
 
 // packages/daemon/src/lib/tmux-server-registration.ts
-import { execFile as execFile11 } from "node:child_process";
+import { execFile as execFile10 } from "node:child_process";
 import { promisify as promisify3 } from "node:util";
 import { createHash as createHash22, randomUUID as randomUUID27 } from "node:crypto";
 import {
@@ -49613,7 +49601,7 @@ var init_tmux_server_registration = __esm({
     init_tmux_socket_fence();
     init_unix_socket_authority();
     init_tmux_server_owners();
-    exec2 = promisify3(execFile11);
+    exec2 = promisify3(execFile10);
     FileSchema2 = z113.object({
       version: z113.literal(1),
       servers: z113.array(TmuxServerRegistrationSchemaZ).max(MAX_TMUX_SERVER_OWNERS)
@@ -49668,7 +49656,7 @@ var init_daemon_tmux_server = __esm({
 });
 
 // packages/daemon/src/lib/project-start.ts
-import { spawn as spawn6 } from "node:child_process";
+import { spawn as spawn5 } from "node:child_process";
 import { createHash as createHash23 } from "node:crypto";
 import { closeSync as closeSync11, fstatSync as fstatSync9, mkdirSync as mkdirSync26, openSync as openSync11, readSync as readSync5 } from "node:fs";
 import { join as join43 } from "node:path";
@@ -49763,7 +49751,7 @@ function runProgram(start2, program, fail5) {
   return new Promise((resolve48, reject) => {
     const written = openOutput(start2.sessionName);
     const output = written?.fd ?? "ignore";
-    const child = spawn6(program.file, program.args, {
+    const child = spawn5(program.file, program.args, {
       cwd: program.cwd,
       env: daemonTmuxSessionEnvironment(),
       detached: true,
@@ -50148,7 +50136,7 @@ var init_silence_guard = __esm({
 });
 
 // packages/daemon/src/terminal/mirror/control-channel.ts
-import { spawn as spawn7 } from "node:child_process";
+import { spawn as spawn6 } from "node:child_process";
 import { randomBytes as randomBytes6 } from "node:crypto";
 function notifyNativeWrapper(state, reply) {
   try {
@@ -51076,7 +51064,7 @@ var init_control_channel = __esm({
         const pauseAfter = this.opts.pauseAfterSeconds ?? DEFAULT_PAUSE_AFTER_SECONDS;
         const args = mirrorControlAttachArgs(options, pauseAfter, target2);
         const executable = this.opts.executable ?? resolveTmuxExecutable();
-        const proc = spawn7(executable, tmuxArguments(args), {
+        const proc = spawn6(executable, tmuxArguments(args), {
           stdio: ["pipe", "pipe", "pipe"],
           env: withBundledTmuxResources(executable, { ...process.env, TMUX: "" })
         });
@@ -89927,7 +89915,7 @@ var init_daemon_fleet_facts_observer = __esm({
           return null;
         }
         let done;
-        let timedOut2 = false;
+        let timedOut3 = false;
         const cancelled = new Promise((resolve48) => {
           done = () => resolve48(null);
         });
@@ -89938,7 +89926,7 @@ var init_daemon_fleet_facts_observer = __esm({
         };
         signal.addEventListener("abort", abort, { once: true });
         const timer = setTimeout(() => {
-          timedOut2 = true;
+          timedOut3 = true;
           abort();
         }, this.#options.readTimeoutMs ?? 6e3);
         timer.unref?.();
@@ -89956,7 +89944,7 @@ var init_daemon_fleet_facts_observer = __esm({
         try {
           const value2 = await Promise.race([pending, cancelled]);
           if (generation !== this.#generation || signal.aborted) return null;
-          if (value2 === null) mark2(timedOut2 ? "deadline" : "failed");
+          if (value2 === null) mark2(timedOut3 ? "deadline" : "failed");
           return value2;
         } finally {
           clearTimeout(timer);
@@ -90167,7 +90155,7 @@ var init_daemon_fleet_facts_observer = __esm({
 });
 
 // packages/daemon/src/lib/orphaned-control-clients.ts
-import { execFile as execFile12 } from "node:child_process";
+import { execFile as execFile11 } from "node:child_process";
 function parseProcessTable(text3) {
   const rows = [];
   for (const line of text3.split("\n")) {
@@ -90220,7 +90208,7 @@ async function evictOrphanedControlClients(io, ownPid, selector) {
 function orphanedControlClientIo() {
   return {
     listProcesses: () => new Promise((resolve48, reject) => {
-      execFile12(
+      execFile11(
         "/bin/ps",
         ["-xww", "-o", "pid=,ppid=,command="],
         {
@@ -91835,10 +91823,10 @@ var init_upgrade_routes = __esm({
 });
 
 // packages/daemon/src/lib/tmux-socket-keeper.ts
-import { execFile as execFile13 } from "node:child_process";
+import { execFile as execFile12 } from "node:child_process";
 import { lstatSync as lstatSync16 } from "node:fs";
 function touch(path, failed) {
-  const child = execFile13(
+  const child = execFile12(
     "/usr/bin/touch",
     ["-a", "-h", path],
     { env: {}, timeout: 5e3, killSignal: "SIGKILL" },
@@ -101310,7 +101298,7 @@ var init_acp_schema = __esm({
 });
 
 // packages/daemon/src/chat/agent-process.ts
-import { spawn as spawn9 } from "node:child_process";
+import { spawn as spawn8 } from "node:child_process";
 function waitWithTimeout(promise, ms) {
   return new Promise((resolve48) => {
     const timer = setTimeout(() => resolve48("timeout"), ms);
@@ -101329,7 +101317,7 @@ var init_agent_process = __esm({
     AgentProcess = class {
       constructor(launch2, cwd, sendSignal = (target2, signal) => process.kill(target2, signal)) {
         this.sendSignal = sendSignal;
-        this.child = spawn9(launch2.command, [...launch2.args], {
+        this.child = spawn8(launch2.command, [...launch2.args], {
           cwd,
           env: launch2.env,
           stdio: ["pipe", "pipe", "pipe"],
@@ -101823,7 +101811,7 @@ var init_json_rpc = __esm({
 });
 
 // packages/daemon/src/chat/claude-login.ts
-import { spawn as spawn10 } from "node:child_process";
+import { spawn as spawn9 } from "node:child_process";
 import { join as join51 } from "node:path";
 import { z as z140 } from "zod";
 function unknownLogin(reason3) {
@@ -101890,7 +101878,7 @@ function probeOnce(command4, options) {
       clearTimeout(timer);
       resolve48(report3);
     };
-    const child = spawn10(command4, ["auth", "status", "--json"], {
+    const child = spawn9(command4, ["auth", "status", "--json"], {
       env: options.env,
       stdio: ["ignore", "pipe", "ignore"]
     });
@@ -102625,7 +102613,7 @@ ${signedOut}` : `Agent error: ${message2}`
 });
 
 // packages/daemon/src/chat/claude-agent-command.ts
-import { execFile as execFile14, spawn as spawn11 } from "node:child_process";
+import { execFile as execFile13, spawn as spawn10 } from "node:child_process";
 import {
   existsSync as existsSync31,
   mkdirSync as mkdirSync31,
@@ -102736,7 +102724,7 @@ function claudeCandidates(env) {
 }
 function runVersion(path, env, timeoutMs) {
   return new Promise((settle) => {
-    execFile14(path, ["--version"], { env, timeout: timeoutMs }, (error, stdout) => {
+    execFile13(path, ["--version"], { env, timeout: timeoutMs }, (error, stdout) => {
       settle(error && stdout === "" ? null : stdout);
     });
   });
@@ -102823,7 +102811,7 @@ async function runInstall(options) {
   const timeoutMs = options.timeoutMs ?? 45e3;
   const outcome = await new Promise(
     (settle) => {
-      const child = spawn11(command4, [...head4, ...installArgs(partial)], {
+      const child = spawn10(command4, [...head4, ...installArgs(partial)], {
         env,
         stdio: ["ignore", "ignore", "pipe"]
       });
@@ -102916,7 +102904,7 @@ function refusal2(error) {
 function probeClaudeAgent(launch2, options) {
   const timeoutMs = options.timeoutMs ?? 15e3;
   return new Promise((settle) => {
-    const child = spawn11(launch2.command, [...launch2.args], {
+    const child = spawn10(launch2.command, [...launch2.args], {
       cwd: options.cwd,
       env: launch2.env,
       stdio: ["pipe", "pipe", "pipe"],
@@ -104272,6 +104260,7 @@ var init_chat_panes = __esm({
         if (this.tracked.size === 0) return report3;
         const asked = [...this.tracked];
         const panes = parsePanes(await run2(LIST_ARGS));
+        if (panes.size === 0) throw new Error("tmux listed no pane at all");
         for (const [chatId, entry] of asked) {
           if (this.stopped) break;
           if (this.tracked.get(chatId) !== entry) continue;
@@ -104639,7 +104628,7 @@ var init_chat_viewer_socket = __esm({
 });
 
 // packages/daemon/src/chat/chat-runtime.ts
-import { execFile as execFile15, execFileSync as execFileSync18 } from "node:child_process";
+import { execFile as execFile14, execFileSync as execFileSync18 } from "node:child_process";
 import { homedir as homedir6 } from "node:os";
 import { basename as basename22, isAbsolute as isAbsolute31 } from "node:path";
 import { promisify as promisify4 } from "node:util";
@@ -105332,7 +105321,7 @@ var init_chat_runtime = __esm({
         await released;
       }
     };
-    execFileAsync = promisify4(execFile15);
+    execFileAsync = promisify4(execFile14);
     SHELL_START_MS = 3e3;
     PANE_ENV_KEYS = [
       "PATH",
@@ -105725,12 +105714,12 @@ async function runPluginExec(raw, deps2) {
   const prepared = await prepareExec(raw, deps2);
   if (deps2.stillAllowed && !deps2.stillAllowed())
     throw new ExecError("E_UNAVAILABLE: the plugin was stopped before its program started");
-  const spawn18 = deps2.spawn ?? nodeSpawn;
+  const spawn17 = deps2.spawn ?? nodeSpawn;
   const [file, ...args] = prepared.argv;
   return new Promise((resolve48, reject) => {
     let child;
     try {
-      child = spawn18(file, args, {
+      child = spawn17(file, args, {
         cwd: prepared.cwd,
         env: prepared.env,
         stdio: ["pipe", "pipe", "pipe"],
@@ -105747,9 +105736,9 @@ async function runPluginExec(raw, deps2) {
     });
     const stdout = new Capture();
     const stderr = new Capture();
-    let timedOut2 = false;
+    let timedOut3 = false;
     const timer = setTimeout(() => {
-      timedOut2 = true;
+      timedOut3 = true;
       killGroup(child);
     }, prepared.timeoutMs);
     child.stdout?.on("data", (chunk) => stdout.add(chunk));
@@ -105770,7 +105759,7 @@ async function runPluginExec(raw, deps2) {
         signal,
         stdout: redactText(stdout.text(), secrets2),
         stderr: redactText(stderr.text(), secrets2),
-        timed_out: timedOut2,
+        timed_out: timedOut3,
         truncated: stdout.truncated || stderr.truncated
       });
     });
@@ -105935,7 +105924,7 @@ var init_plugin_store = __esm({
 });
 
 // packages/daemon/src/plugins/worktree-calls.ts
-import { spawn as spawn12 } from "node:child_process";
+import { spawn as spawn11 } from "node:child_process";
 import { homedir as homedir7 } from "node:os";
 import { z as z144 } from "zod";
 function fail3(message2) {
@@ -105996,7 +105985,7 @@ async function worktreeCall(operation, raw, deps2) {
 function cliRunner(command4, timeoutMs = 6e4) {
   return (args, env) => new Promise((resolve48, reject) => {
     const [file, ...prefix] = command4;
-    const child = spawn12(file, [...prefix, ...args], {
+    const child = spawn11(file, [...prefix, ...args], {
       cwd: homedir7(),
       env,
       stdio: ["ignore", "pipe", "pipe"]
@@ -106615,7 +106604,7 @@ var init_discovery2 = __esm({
 });
 
 // packages/daemon/src/plugins/supervisor.ts
-import { spawn as spawn13 } from "node:child_process";
+import { spawn as spawn12 } from "node:child_process";
 import { randomUUID as randomUUID46 } from "node:crypto";
 import { createInterface as createInterface2 } from "node:readline";
 import { z as z148 } from "zod";
@@ -107005,7 +106994,7 @@ var init_supervisor = __esm({
       #spawn() {
         const [command4, ...args] = this.#options.hostCommand;
         if (!command4) throw new Error("plugin host command is empty");
-        const child = spawn13(command4, args, {
+        const child = spawn12(command4, args, {
           stdio: ["pipe", "pipe", "pipe", "pipe"],
           env: this.#options.hostEnv
         });
@@ -110732,7 +110721,7 @@ var init_dispatcher = __esm({
 });
 
 // packages/daemon/src/lib/project-init-runner.ts
-import { spawn as spawn14 } from "node:child_process";
+import { spawn as spawn13 } from "node:child_process";
 function lineStreamer(onChunk) {
   let pending = "";
   return {
@@ -110754,7 +110743,7 @@ function lineStreamer(onChunk) {
   };
 }
 async function runInit(options) {
-  const spawnFn = options.spawnFn ?? spawn14;
+  const spawnFn = options.spawnFn ?? spawn13;
   const command4 = options.command ?? "tmux-ide";
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS2;
   const args = ["init"];
@@ -120574,7 +120563,7 @@ var init_attach = __esm({
 });
 
 // packages/daemon/src/lib/daemon-service-manager.ts
-import { execFile as execFile16 } from "node:child_process";
+import { execFile as execFile15 } from "node:child_process";
 function createDaemonServiceManager(plan, run2 = runCommand2) {
   const launchd = plan.manager === "launchd";
   const file = launchd ? "/bin/launchctl" : "systemctl";
@@ -120671,7 +120660,7 @@ var init_daemon_service_manager = __esm({
   "packages/daemon/src/lib/daemon-service-manager.ts"() {
     "use strict";
     runCommand2 = (file, args) => new Promise((resolve48) => {
-      execFile16(
+      execFile15(
         file,
         [...args],
         {
@@ -122120,7 +122109,7 @@ async function restore2(options = {}) {
       ].join("\n") : [
         "Your sessions may all still be there. Nothing was changed.",
         error.message,
-        ...timedOut(error) ? ["Run this again when tmux answers."] : []
+        ...timedOut2(error) ? ["Run this again when tmux answers."] : []
       ].join("\n");
     throw error;
   }
@@ -122446,7 +122435,7 @@ function reportPlan(plan, snapshot2, { json: json3, dryRun, restored, launched, 
   console.log(parts.length ? `Restored: ${parts.join("; ")}` : "Nothing to restore.");
   for (const problem of problems) console.log(`  ${problem}`);
 }
-var SAFE_SESSION_ID2, AGENT_RESUME_COMMANDS, DEFAULT_RESTORE_PREFS, liveSessions, timedOut;
+var SAFE_SESSION_ID2, AGENT_RESUME_COMMANDS, DEFAULT_RESTORE_PREFS, liveSessions, timedOut2;
 var init_restore = __esm({
   "packages/daemon/src/restore.ts"() {
     "use strict";
@@ -122476,7 +122465,7 @@ var init_restore = __esm({
     };
     DEFAULT_RESTORE_PREFS = { resumeAgents: false };
     liveSessions = () => readForRestore(["list-sessions", "-F", "#{session_name}"]).split("\n").filter(Boolean);
-    timedOut = ({ cause }) => cause instanceof TmuxError && cause.code === "TMUX_TIMEOUT";
+    timedOut2 = ({ cause }) => cause instanceof TmuxError && cause.code === "TMUX_TIMEOUT";
   }
 });
 
@@ -123182,7 +123171,7 @@ __export(io_exports, {
   targetSocket: () => targetSocket,
   writeWorkerResult: () => writeWorkerResult
 });
-import { execFileSync as execFileSync21, spawn as spawn15 } from "node:child_process";
+import { execFileSync as execFileSync21, spawn as spawn14 } from "node:child_process";
 import {
   closeSync as closeSync18,
   fsyncSync as fsyncSync2,
@@ -123597,7 +123586,7 @@ function createUpgradeIo(options) {
       const fd = openSync18(log, "a", 384);
       let pid;
       try {
-        const child = spawn15(
+        const child = spawn14(
           process.execPath,
           [options.cliEntry, "servers", "upgrade", "--continue", statePath],
           // A session of its own and no terminal: a closing pane, a hangup or
@@ -124942,7 +124931,7 @@ __export(ssh_daemon_transport_exports, {
   openSshDaemonTransport: () => openSshDaemonTransport,
   probeSshDaemonIdentity: () => probeSshDaemonIdentity
 });
-import { spawn as spawn16 } from "node:child_process";
+import { spawn as spawn15 } from "node:child_process";
 import { createServer as createServer5 } from "node:net";
 import { z as z158 } from "zod";
 function failure3(message2, code2 = "unavailable") {
@@ -125267,7 +125256,7 @@ var init_ssh_daemon_transport = __esm({
     };
     stoppedChildren = /* @__PURE__ */ new WeakSet();
     defaults3 = {
-      spawn: (args) => spawn16("ssh", args, { stdio: ["ignore", "pipe", "pipe"] }),
+      spawn: (args) => spawn15("ssh", args, { stdio: ["ignore", "pipe", "pipe"] }),
       allocatePort,
       probe: probeSshDaemonIdentity
     };
@@ -126006,7 +125995,7 @@ var remote_daemon_lifecycle_exports = {};
 __export(remote_daemon_lifecycle_exports, {
   startInstalledRemoteDaemon: () => startInstalledRemoteDaemon
 });
-import { spawn as spawn17 } from "node:child_process";
+import { spawn as spawn16 } from "node:child_process";
 async function startInstalledRemoteDaemon(alias, options = {}) {
   SavedMachineSchema.shape.sshTarget.parse(alias);
   const signal = AbortSignal.any([
@@ -126015,7 +126004,7 @@ async function startInstalledRemoteDaemon(alias, options = {}) {
   ]);
   if (signal.aborted) throw new Error("Remote daemon start cancelled");
   await new Promise((resolve48, reject) => {
-    const child = (options.spawn ?? spawn17)(
+    const child = (options.spawn ?? spawn16)(
       "ssh",
       [
         "-T",
@@ -128371,7 +128360,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
   const timeoutMs = opts.timeoutMs ?? WAIT_DEFAULT_TIMEOUT_MS;
   const now = opts.now ?? Date.now;
   const started3 = now();
-  const timedOut2 = () => ({
+  const timedOut3 = () => ({
     ok: false,
     session,
     want,
@@ -128397,7 +128386,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
         probeTimer.unref?.();
       })
     ]);
-    if (alive === null || remaining() === 0) return timedOut2();
+    if (alive === null || remaining() === 0) return timedOut3();
     if (!alive) return null;
   } catch {
     return null;
@@ -128449,7 +128438,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
       }
       if (lastStatus === want) settle({ ok: true, session, want, status: want });
     };
-    deadlineTimer = setTimeout(() => settle({ ...timedOut2(), status: lastStatus }), remaining());
+    deadlineTimer = setTimeout(() => settle({ ...timedOut3(), status: lastStatus }), remaining());
     deadlineTimer.unref?.();
     connectTimer = setTimeout(() => settle(null), connectTimeoutMs);
     connectTimer.unref?.();

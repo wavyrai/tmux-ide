@@ -13,7 +13,7 @@ import { sendText } from "../../widgets/lib/pane-comms.ts";
 import { useDaemonTmuxServer } from "../daemon-tmux-server.ts";
 import { NativeJournalControlConnection } from "../native-journal-control-connection.ts";
 import { bindPlainTmux } from "../runtime-namespace.ts";
-import { waitForBlockingTmuxClient } from "../tmux-external-interaction-observer.ts";
+import { interactionWaiter } from "../tmux-external-interaction-observer.ts";
 import { WorkspaceRegistry } from "../workspace-registry.ts";
 
 let root = "";
@@ -57,9 +57,8 @@ it.each<[string, () => unknown]>([
   [
     "the wait for an interaction",
     () =>
-      waitForBlockingTmuxClient(
-        executable,
-        ["-L", "own", "wait-for", "x"],
+      interactionWaiter({ ...own, executablePath: executable }, "buffer")(
+        "x",
         new AbortController().signal,
       ),
   ],

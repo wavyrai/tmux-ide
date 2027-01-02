@@ -301,6 +301,19 @@ describe("ChatPaneWatcher", () => {
     expect(watcher.trackedPane(CHAT)).toBe("%7");
   });
 
+  it.each(["", "\n", "not a pane\n"])(
+    "closes nothing when tmux lists no pane: %j",
+    async (empty) => {
+      const answers: Record<string, string> = { "list-panes": empty };
+      const { watcher, onClosed } = watcherWith(recorder(answers).run);
+      watcher.track(CHAT, "claude-code", "%7");
+      await expect(watcher.tick()).rejects.toThrow("tmux listed no pane at all");
+      expect(onClosed).not.toHaveBeenCalled();
+      answers["list-panes"] = "%8\t0\t11\t\n";
+      expect((await watcher.tick()).closed).toEqual([CHAT]);
+    },
+  );
+
   it("makes no tmux call while no chat is tracked", async () => {
     const { calls, run } = recorder();
     const { watcher } = watcherWith(run);

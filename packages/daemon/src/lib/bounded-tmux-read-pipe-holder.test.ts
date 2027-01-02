@@ -1,8 +1,16 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { boundedTmuxRead, tmuxCallOf, TmuxReadStopped } from "./bounded-tmux-read.ts";
+
+vi.mock("./bundled-tmux.ts", async (original) => ({
+  ...(await original<typeof import("./bundled-tmux.ts")>()),
+  withBundledTmuxResources: (executable: string, environment: NodeJS.ProcessEnv) => ({
+    ...environment,
+    RESOURCES: `of ${executable}`,
+  }),
+}));
 
 const folder = mkdtempSync(join(tmpdir(), "bounded-tmux-read-"));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
@@ -61,6 +69,18 @@ describe("bounded tmux read", () => {
     await expect(boundedTmuxRead(join(folder, "none"), line, { env })).rejects.toMatchObject({
       code: "ENOENT",
     });
+  });
+
+  it("keeps only the start of what a failed client wrote", async () => {
+    const fails = standIn("printf '%05000d' 0; printf '%05000d' 0 >&2; exit 3");
+    const failure = await boundedTmuxRead(fails, line, { env }).catch((error: unknown) => error);
+    const { stdout, stderr } = failure as { stdout: string; stderr: string };
+    expect([stdout.length, stderr.length]).toEqual([2_100, 4_096]);
+  });
+
+  it("gives our own tmux its terminal descriptions", async () => {
+    const tmux = standIn('echo "$RESOURCES"');
+    expect(await boundedTmuxRead(tmux, line, { env })).toBe(`of ${tmux}\n`);
   });
 
   it("doesn't start a client after it was cancelled", async () => {

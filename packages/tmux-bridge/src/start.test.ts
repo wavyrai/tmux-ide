@@ -32,6 +32,9 @@ it("a call that reaches its limit is a timeout, never an empty answer", async ()
   expect(await codeOf(() => readTmux(tmux, ["list-sessions"], limit))).toBe("TMUX_TIMEOUT");
   expect(await codeOf(() => changeTmuxAsync(tmux, ["set"], limit))).toBe("TMUX_TIMEOUT");
   expect(await codeOf(() => openTmux(tmux, ["display-menu"], limit))).toBe("no error");
+  // It ended in time, but its output didn't.
+  script("echo %1\nsleep 2 &");
+  expect(await codeOf(() => changeTmuxAsync(tmux, ["list-panes"], limit))).toBe("TMUX_TIMEOUT");
 });
 
 it("too much output, a missing session and no tmux are errors of their own", async () => {

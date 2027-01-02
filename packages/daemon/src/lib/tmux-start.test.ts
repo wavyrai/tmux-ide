@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -21,12 +22,14 @@ import {
   configureTmuxClientResolver,
   openTmux,
   openTmuxAside,
+  openTmuxPipes,
   readTmux,
   readTmuxVersion,
   readTmuxVersionAsync,
   runTmux,
   TmuxError,
   tmuxProgramVersion,
+  waitForTmux,
   type TmuxServer,
 } from "@tmux-ide/tmux-bridge";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -991,10 +994,160 @@ describe("a call that doesn't hold up the process", () => {
     });
     expect(Date.now() - begun).toBeLessThan(2_000);
   });
+
+  // Else a list that came too late looks empty, and the daemon closes what isn't on it.
+  it("never takes an answer that came at its limit for an empty one", async () => {
+    const asked = changeTmuxAsync(standIn("echo %1"), ["list-panes"], { limitMs: 200 });
+    // The client answers and ends while this process is busy. After that, the end of the
+    // limit comes before the answer is read: timers go first, and this isn't one.
+    setImmediate(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1_500));
+    await expect(asked).rejects.toMatchObject({
+      code: "TMUX_TIMEOUT",
+      message: "tmux list-panes did not answer within 0.2 s",
+    });
+  });
+
+  it("fails at its limit, also when tmux itself ended well before the end of its output", async () => {
+    await expect(
+      changeTmuxAsync(standIn("echo %1\nsleep 3 &"), ["list-panes"], { limitMs: 500 }),
+    ).rejects.toMatchObject({ code: "TMUX_TIMEOUT", cause: { stdout: "%1\n" } });
+  });
+
+  it("runs in the folder that its caller names", async () => {
+    const [here, there] = [standIn("pwd -P"), realpathSync(folder)];
+    expect(await changeTmuxAsync(here, ["new-session"], { cwd: there })).toBe(`${there}\n`);
+  });
+
+  it("leaves nothing behind on a signal that is used again", async () => {
+    const { signal } = new AbortController();
+    const added = vi.spyOn(signal, "addEventListener");
+    const removed = vi.spyOn(signal, "removeEventListener");
+    await changeTmuxAsync(standIn("exit 0"), ["set-option"], { signal });
+    await changeTmuxAsync(standIn("exit 1"), ["set-option"], { signal }).catch(() => undefined);
+    const listeners = (calls: unknown[][]) => calls.map(([event, listener]) => [event, listener]);
+    expect(added).toHaveBeenCalledTimes(2);
+    expect(listeners(removed.mock.calls)).toEqual(listeners(added.mock.calls));
+  });
+
+  it("lives when tmux ends without reading its input", async () => {
+    // More than a pipe holds, so writing it fails after the client is gone.
+    const input = "x".repeat(3 * 1024 * 1024);
+    const outcome = (body: string) =>
+      changeTmuxAsync(standIn(body), ["load-buffer", "-"], { input });
+    await expect(outcome("exit 0")).resolves.toBe("");
+    await expect(outcome("echo no >&2; exit 1")).rejects.toThrow("tmux load-buffer failed: no");
+  });
+});
+
+describe("a wait without a limit", () => {
+  const live = () => new AbortController().signal;
+
+  it("ends when tmux ends it, and fails when tmux does", async () => {
+    const calls = join(folder, "calls");
+    await waitForTmux(standIn(`echo "$*" > '${calls}'`), ["wait-for", "a;"], live());
+    expect(readFileSync(calls, "utf8")).toBe("-S /tmp/private/one.sock -N -u wait-for a\\;\n");
+    await expect(
+      waitForTmux(says("no server running on /a"), ["wait-for", "a"], live()),
+    ).rejects.toMatchObject({ message: "tmux wait-for failed: no server running on /a" });
+    await expect(
+      waitForTmux(server(join(folder, "none")), ["wait-for", "a"], live()),
+    ).rejects.toMatchObject({ code: "TMUX_NOT_FOUND" });
+  });
+
+  it("starts no timer, so no limit of any length can end it", async () => {
+    const timers = () => process.getActiveResourcesInfo().filter((kind) => kind === "Timeout");
+    /** How many it starts, counted before anything else can run. */
+    const startedBy = async (call: (signal: AbortSignal) => Promise<unknown>) => {
+      const abort = new AbortController();
+      const before = timers().length;
+      const calling = call(abort.signal).catch(() => undefined);
+      const more = timers().length - before;
+      abort.abort();
+      await calling;
+      return more;
+    };
+    const tmux = standIn("exec sleep 5");
+    expect(await startedBy((signal) => changeTmuxAsync(tmux, ["a"], { signal }))).toBe(1);
+    expect(await startedBy((signal) => waitForTmux(tmux, ["wait-for", "a"], signal))).toBe(0);
+  });
+
+  // #839: every stop of the daemon waits for this.
+  it("is over at the signal, with the client gone, whatever tmux does with SIGTERM", async () => {
+    const pid = join(folder, "pid");
+    const deaf = standIn(`trap '' TERM\necho $$ > '${pid}'\nwhile :; do sleep 0.05; done`);
+    const abort = new AbortController();
+    const waiting = waitForTmux(deaf, ["wait-for", "a"], abort.signal);
+    await vi.waitFor(() => expect(readFileSync(pid, "utf8")).toMatch(/\n/u), 5_000);
+    const begun = Date.now();
+    abort.abort();
+    await waiting;
+    expect(Date.now() - begun).toBeLessThan(2_000);
+    expect(() => process.kill(Number(readFileSync(pid, "utf8")), 0)).toThrow("ESRCH");
+  });
+
+  it("is over at the signal while another program still has the output open", async () => {
+    const ready = join(folder, "ready");
+    const abort = new AbortController();
+    const waiting = waitForTmux(
+      standIn(`sleep 4 &\necho > '${ready}'`),
+      ["wait-for", "a"],
+      abort.signal,
+    );
+    await vi.waitFor(() => expect(existsSync(ready)).toBe(true), 5_000);
+    const begun = Date.now();
+    abort.abort();
+    await waiting;
+    expect(Date.now() - begun).toBeLessThan(2_000);
+  });
+
+  it("starts nothing after the signal", async () => {
+    const calls = join(folder, "calls");
+    await waitForTmux(standIn(`echo > '${calls}'`), ["wait-for", "a"], AbortSignal.abort());
+    expect(existsSync(calls)).toBe(false);
+  });
 });
 
 /** What is left of the system's reason. Linux gives a file that isn't a program to a shell, which fails. */
 const notAProgram = process.platform === "darwin" ? "the system could not start it (ENOEXEC)" : "";
+
+describe("a client that talks through its pipes", () => {
+  it("is there at once, and says and hears everything until its input ends", async () => {
+    const tmux = standIn(
+      'echo "$* $TERM_PROGRAM"\necho problem >&2\nwhile read -r line; do echo "heard $line"; done\nexit 3',
+    );
+    const child = openTmuxPipes(
+      { ...tmux, environment: { ...process.env, TERM_PROGRAM: "mine" } },
+      ["-C", "attach-session", "-t", "a;"],
+    );
+    const said = { out: "", error: "" };
+    child.stdout.on("data", (chunk) => (said.out += String(chunk)));
+    child.stderr.on("data", (chunk) => (said.error += String(chunk)));
+    const closed = new Promise((resolve) => child.once("close", resolve));
+    child.stdin.write("one\n");
+    await vi.waitFor(() => expect(said.out).toContain("heard one\n"), 5_000);
+    child.stdin.end("two\n");
+    expect(await closed).toBe(3);
+    expect(said).toEqual({
+      out: "-S /tmp/private/one.sock -N -u -C attach-session -t a\\; mine\nheard one\nheard two\n",
+      error: "problem\n",
+    });
+  });
+
+  it("says that there is no tmux through its process, and that a file is no program", async () => {
+    const child = openTmuxPipes(server(join(folder, "none")), ["-C", "attach-session"]);
+    const error = await new Promise((resolve) => child.once("error", resolve));
+    expect(error).toMatchObject({ code: "ENOENT" });
+
+    writeFileSync(join(folder, "tmux"), "\0not a program", { mode: 0o755 });
+    const open = () => openTmuxPipes(server(join(folder, "tmux")), ["-C", "attach-session"]);
+    if (process.platform === "darwin")
+      expect(open).toThrow(
+        new TmuxError(`tmux attach-session failed: ${notAProgram}`, "TMUX_ERROR"),
+      );
+    // Linux gives it to a shell, which fails.
+    else expect(await new Promise((resolve) => open().once("exit", resolve))).not.toBe(0);
+  });
+});
 
 describe("the version of the program", () => {
   const ways: [string, typeof readTmuxVersionAsync][] = [
@@ -1264,7 +1417,16 @@ it("takes a socket for a server's unless tmux and the system agree that nobody h
   const socket = join(folder, "s");
   const says = (words: string) => standIn(`cat >&2 <<'END'\n${words}\nEND\nexit 1`).executable;
   const refused = `no server running on ${socket}`;
+  // Left behind by a process that was killed.
+  const leave =
+    "require('net').createServer().listen(process.argv[1], () => process.kill(process.pid, 9))";
+  spawnSync(process.execPath, ["-e", leave, socket]);
+  expect(statSync(socket).isSocket()).toBe(true);
   expect(serverAnswers(socket, says(refused))).toBe(false);
+  // A tmux from before -N refuses that, and is asked without it.
+  const old = `case " $* " in *" -N "*) echo "tmux: unknown option -- N";; *) echo "${refused}";; esac >&2`;
+  expect(serverAnswers(socket, standIn(`${old}\nexit 1`).executable)).toBe(false);
+  rmSync(socket);
   const listening = createServer().listen(socket);
   await new Promise((resolve) => listening.once("listening", resolve));
   try {
