@@ -10,6 +10,8 @@ App and CLI:
 - When tmux doesn't say its version, `tmux-ide doctor` names the program and gives the reason in plain words, not `spawnSync … ETIMEDOUT` (#1198). A tmux that doesn't react to the request to stop no longer holds up doctor, the start of the background service or `servers upgrade` at that question.
 - On macOS, a command takes the tmux on your PATH also while the server is too busy to answer (#1198). It took that server for a dead one, and used the tmux that comes with tmux-ide.
 - Making a new session or opening a folder no longer makes the daemon stand still for everybody (#1238). That took a moment each time, and while tmux was paused 5 seconds or longer. When tmux doesn't answer, nothing is started, and the answer says so. When tmux falls silent halfway, the answer is that nobody knows whether the session was made. The daemon doesn't make a second one: open the same folder again, or make a session with the same name in the same folder, and you get the one that is there, finished.
+- Starting, stopping, restarting or closing an agent, and making a new pane, no longer make the daemon stand still for everybody either (#1238). When tmux doesn't answer, nothing is done, and the answer says so. When tmux falls silent halfway, the answer is that nobody knows whether it was done, and the daemon doesn't do it again by itself. Ask for the same agent or pane again, and you get the one that is there, finished, not a second one. One that you changed meanwhile stays as it is.
+- A new pane beside another one no longer puts its marks on the wrong pane (#1238). When you last used another window, tmux-ide marked a pane there, also in another session. When the split then failed halfway, it could take that pane for its own and close it.
 
 ## 2.9.39
 

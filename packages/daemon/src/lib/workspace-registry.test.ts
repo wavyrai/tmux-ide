@@ -98,6 +98,21 @@ describe("WorkspaceRegistry — add/list/get/remove round-trip", () => {
     expect(fresh.get("alpha")).toEqual(original);
   });
 
+  it("saves what the catalog didn't know about a found workspace, and changes no saved one", async () => {
+    const reg = new WorkspaceRegistry({ dir, listSessions: () => ["alpha"] });
+    await reg.load();
+    const found = { name: "alpha", projectDir: "/tmp/alpha", persistence: "volatile" } as const;
+    reg.add({ ...found, now });
+    const config = { configKind: "none", configPath: null, hasWorkspaceConfig: false } as const;
+    const saved = reg.persist("alpha", config);
+    expect(saved).toMatchObject({ projectDir: "/tmp/alpha", ...config });
+    expect(reg.list()).toEqual([saved]);
+    expect(reg.persist("alpha", { configKind: "legacy" })).toBe(saved);
+    const fresh = new WorkspaceRegistry({ dir, listSessions: () => ["alpha"] });
+    await fresh.load();
+    expect(fresh.get("alpha")).toEqual(saved);
+  });
+
   it("retains volatile state if promotion persistence fails", async () => {
     const reg = new WorkspaceRegistry({ dir, listSessions: () => ["alpha"] });
     await reg.load();
@@ -110,6 +125,7 @@ describe("WorkspaceRegistry — add/list/get/remove round-trip", () => {
     rmSync(dir, { recursive: true });
     writeFileSync(dir, "blocks directory recreation");
     expect(() => reg.persist("alpha")).toThrow();
+    expect(() => reg.persist("alpha", { configKind: "none" })).toThrow();
     expect(reg.isVolatile("alpha")).toBe(true);
     expect(reg.get("alpha")).toBe(original);
   });

@@ -1,4 +1,4 @@
-import { boundedTmuxRead } from "./bounded-tmux-read.ts";
+import { boundedTmuxRead, TmuxReadStopped } from "./bounded-tmux-read.ts";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 
@@ -12,7 +12,7 @@ import {
   type WorkspacePaneCreatedResource,
 } from "@tmux-ide/contracts";
 import { runTmuxBinary, TmuxError } from "@tmux-ide/tmux-bridge";
-import { exactTarget, type ExactTarget } from "@tmux-ide/tmux-bridge/session-target";
+import { exactTargetAsync, type ExactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { createTmuxSocketFence } from "./tmux-socket-fence.ts";
 import {
   resolveTmuxExecutable as resolvePinnedTmuxExecutable,
@@ -31,7 +31,24 @@ import { memorablePaneName } from "../terminal/protocol/pane-display-name.ts";
 import { shellEscape } from "./shell.ts";
 import { MissionRepository } from "./mission-repository.ts";
 import { resolveRuntimeNamespace, resolveTmuxServerIntent } from "./runtime-namespace.ts";
-import { prepareTmuxTruecolorEnvironment } from "./tmux-terminal-color.ts";
+import { prepareTmuxTruecolorEnvironmentAsync } from "./tmux-terminal-color.ts";
+import {
+  askedFor,
+  CREATION_OPTION,
+  markedSplit,
+  markWindow,
+  PANE_MOVED,
+  SEMANTIC_PANE_OPTION,
+  UNFINISHED_OPTION,
+  type PanePlace,
+} from "./pane-request-marks.ts";
+import {
+  sessionTmuxRun,
+  TmuxNotAnsweringError,
+  TmuxOutcomeUnknownError,
+  tmuxUnanswered,
+  type SessionTmuxRun,
+} from "./tmux-unanswered.ts";
 import { captureUnixSocketIdentity } from "./unix-socket-authority.ts";
 
 const MAX_LIVE_OR_UNSAFE_OPERATIONS = 128;
@@ -45,10 +62,8 @@ const TMUX_OUTPUT_BYTES = 64 * 1024;
 /** A listing with a line per pane; long paths make 200 panes well over 64 KiB (#1041). */
 export const TMUX_INVENTORY_OUTPUT_BYTES = 1024 * 1024;
 
-const CREATION_OPTION = "@tmux_ide_creation_id";
 const HARNESS_OPTION = "@tmux_ide_harness";
 const MISSION_OPTION = "@tmux_ide_mission";
-const SEMANTIC_PANE_OPTION = "@tmux_ide_pane_id";
 
 export type WorkspacePaneCreationErrorCode =
   | "daemon_instance_mismatch"
@@ -90,7 +105,10 @@ export class WorkspacePaneCreationError extends Error {
     context: Readonly<Record<string, string>> = {},
     cause?: unknown,
   ) {
-    super(ERROR_MESSAGES[code], cause === undefined ? undefined : { cause });
+    super(
+      cause instanceof TmuxNotAnsweringError ? cause.message : ERROR_MESSAGES[code],
+      cause === undefined ? undefined : { cause },
+    );
     this.name = "WorkspacePaneCreationError";
     this.code = code;
     this.context = Object.freeze({ ...context });
@@ -111,6 +129,8 @@ interface RuntimePaneIdentity {
   readonly scope: "window" | "pane";
   readonly provisionalWindowName: string | null;
   readonly ownershipProof: "create-output" | "creation-marker";
+  /** What was asked for, while the pane still waits for its other marks. */
+  readonly unfinished?: string;
 }
 
 interface ProvisionalRuntimeIdentity {
@@ -135,7 +155,7 @@ type OperationRecord = SuccessfulOperation | FailedOperation;
 
 export interface WorkspacePaneCreationIo {
   readonly canonicalProjectDir: (path: string) => string;
-  readonly runTmux: (args: readonly string[]) => string;
+  readonly runTmux: SessionTmuxRun;
   readonly resolveHarness: (
     workspace: Workspace,
     canonicalProjectDir: string,
@@ -693,6 +713,8 @@ export class WorkspacePaneCreationAuthority {
   readonly #io: WorkspacePaneCreationIo;
   readonly #operations = new Map<string, OperationRecord>();
   readonly #replayableFailures = new Map<string, FailedOperation>();
+  /** The panes that nobody knows of whether they were made: what was asked for, and by which operation. */
+  readonly #unknownPanes = new Map<string, string>();
   readonly #maxLiveOrUnsafeOperations: number;
   readonly #maxPendingOperations: number;
   #tail: Promise<void> = Promise.resolve();
@@ -715,8 +737,10 @@ export class WorkspacePaneCreationAuthority {
       ...options.io,
       runTmux:
         options.io?.runTmux ??
-        createPinnedWorkspaceTmuxRunner(
-          options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority(),
+        sessionTmuxRun(
+          createPinnedWorkspaceTmuxAsyncRunner(
+            options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority(),
+          ),
         ),
     };
     this.#maxLiveOrUnsafeOperations = boundedAuthorityLimit(
@@ -761,6 +785,7 @@ export class WorkspacePaneCreationAuthority {
     this.#disposePromise ??= this.#tail.then(() => {
       this.#operations.clear();
       this.#replayableFailures.clear();
+      this.#unknownPanes.clear();
     });
     return this.#disposePromise;
   }
@@ -779,9 +804,9 @@ export class WorkspacePaneCreationAuthority {
     const existing =
       this.#operations.get(request.operationId) ??
       this.#replayableFailures.get(request.operationId);
-    if (existing) return this.#replay(existing, request, requestFingerprint);
+    if (existing) return await this.#replay(existing, request, requestFingerprint);
     if (this.#operations.size >= this.#maxLiveOrUnsafeOperations) {
-      this.#retireClosedResources();
+      await this.#retireClosedResources(request);
     }
     if (this.#operations.size >= this.#maxLiveOrUnsafeOperations) {
       throw new WorkspacePaneCreationError("operation_capacity", {
@@ -801,11 +826,13 @@ export class WorkspacePaneCreationAuthority {
       );
     }
 
+    const asked = askedFor(request.intent);
     let runtime: RuntimePaneIdentity | null = null;
+    let created = false;
     try {
       const canonicalRoot = this.#io.canonicalProjectDir(workspace.projectDir);
       const trustedWorkspace = workspaceWithTrustedConfig(workspace, canonicalRoot);
-      this.#io.runTmux(["has-session", "-t", this.#target(workspace.sessionName)]);
+      await this.#io.runTmux(["has-session", "-t", await this.#target(workspace.sessionName)]);
       const harness =
         request.intent.kind === "agent"
           ? await this.#io.resolveHarness(
@@ -821,30 +848,39 @@ export class WorkspacePaneCreationAuthority {
           ? await this.#io.resolveMission(trustedWorkspace, canonicalRoot, request.intent.missionId)
           : null;
       this.#assertActive(request.operationId);
-      const title = defaultTitle(request, harness);
-      const resource = resourceFor(request, title, resolvedMissionId);
       const placement = request.intent.placement ?? ({ kind: "window" } as const);
       const runtimeScope = placement.kind === "window" ? "window" : "pane";
-      const markerRuntime = this.#runtimeForCreationMarker(
+      const marked = await this.#markedRuntime(
         workspace.sessionName,
         request.operationId,
+        asked,
         runtimeScope,
       );
+      // The operation that made the pane also gave it its name.
+      const described = (operationId: string) => {
+        const maker = { ...request, operationId };
+        return resourceFor(maker, defaultTitle(maker, harness), resolvedMissionId);
+      };
+      let resource = described(request.operationId);
       let recoveredSuccess: RuntimePaneIdentity | null = null;
-      if (markerRuntime) {
-        const inspected = this.#io.runTmux(inspectArgs(markerRuntime));
-        if (inspectMatches(inspected, markerRuntime, resource)) {
-          recoveredSuccess = markerRuntime;
-        } else if (this.#canResumeMarkedRuntime(markerRuntime, resource)) {
-          runtime = markerRuntime;
-        } else {
+      if (marked) {
+        const found = described(marked.creationId);
+        const complete = inspectMatches(await this.#io.runTmux(inspectArgs(marked)), marked, found);
+        if (complete && !marked.unfinished) {
+          recoveredSuccess = marked;
+          resource = found;
+        } else if (complete || (await this.#canResumeMarkedRuntime(marked, found))) {
+          runtime = marked;
+          resource = found;
+        } else if (marked.creationId === request.operationId) {
           throw new WorkspacePaneCreationError("pane_resource_changed", {
             operationId: request.operationId,
             workspaceName: workspace.name,
           });
         }
+        // Else a person made something else of it, and this request gets its own.
       } else {
-        recoveredSuccess = this.#completedRuntime(
+        recoveredSuccess = await this.#completedRuntime(
           workspace.sessionName,
           request.operationId,
           resource,
@@ -852,10 +888,13 @@ export class WorkspacePaneCreationAuthority {
         );
       }
       if (recoveredSuccess) {
+        // Only a request that was answered before is a replay: nobody hears of that again.
+        const answered = this.#unknownPanes.get(asked) !== recoveredSuccess.creationId;
+        this.#unknownPanes.delete(asked);
         const result = WorkspacePaneCreateMutationResultSchemaZ.parse({
           operationId: request.operationId,
           daemonInstanceId: this.#daemonInstanceId,
-          outcome: "replayed",
+          outcome: answered ? "replayed" : "created",
           resource,
         });
         this.#operations.set(request.operationId, {
@@ -871,15 +910,26 @@ export class WorkspacePaneCreationAuthority {
       if (!runtime) {
         if (
           provisionalName !== null &&
-          this.#provisionalRuntimes(workspace.sessionName, provisionalName, request.operationId)
-            .length > 0
+          (
+            await this.#provisionalRuntimes(
+              workspace.sessionName,
+              provisionalName,
+              request.operationId,
+            )
+          ).length > 0
         ) {
           throw new WorkspacePaneCreationError("pane_resource_changed", {
             operationId: request.operationId,
             workspaceName: workspace.name,
           });
         }
-        prepareTmuxTruecolorEnvironment(this.#io.runTmux, workspace.sessionName);
+        await prepareTmuxTruecolorEnvironmentAsync(this.#io.runTmux, workspace.sessionName);
+        const session = await this.#target(workspace.sessionName);
+        const resolveSource = async () =>
+          placement.kind === "split"
+            ? this.#resolveSemanticPane(workspace.sessionName, placement.targetSemanticPaneId)
+            : null;
+        let source = await resolveSource();
         const createArgs =
           placement.kind === "window"
             ? [
@@ -889,7 +939,7 @@ export class WorkspacePaneCreationAuthority {
                 "-F",
                 "#{pane_id}\t#{window_id}",
                 "-t",
-                this.#target(workspace.sessionName),
+                session,
                 "-c",
                 canonicalRoot,
                 "-n",
@@ -903,7 +953,7 @@ export class WorkspacePaneCreationAuthority {
                 "-F",
                 "#{pane_id}\t#{window_id}",
                 "-t",
-                this.#resolveSemanticPane(workspace.sessionName, placement.targetSemanticPaneId),
+                source!.paneId,
                 "-c",
                 canonicalRoot,
               ];
@@ -917,30 +967,42 @@ export class WorkspacePaneCreationAuthority {
           createArgs.push("-e", `${key}=${value}`);
         }
         if (harness) createArgs.push(harness.command.map(shellEscape).join(" "));
-        // A split has no provisional window name to recover by. Stamp the
-        // creation marker in the same tmux command queue as the split so a lost
-        // HTTP response or daemon crash cannot turn a retry into a second pane.
-        // `{next}` is resolved relative to the split source and names the pane
-        // tmux just inserted beside it, even though `-d` keeps the source active.
-        if (placement.kind === "split") {
-          createArgs.push(
-            ";",
-            "set-option",
-            "-p",
-            "-t",
-            "{next}",
-            CREATION_OPTION,
-            request.operationId,
+        // In the same tmux command line, so that a lost answer or the end of
+        // the daemon cannot turn a retry into a second pane.
+        const marks = {
+          creationId: request.operationId,
+          asked,
+          semanticPaneId: resource.semanticPaneId,
+        };
+        const create = (): Promise<string> => {
+          this.#assertActive(request.operationId);
+          created = true;
+          return this.#io.runTmux(
+            source
+              ? markedSplit(createArgs, source.paneId, source, marks)
+              : [...createArgs, ...markWindow(session, provisionalName!, marks)],
           );
-        }
+        };
         let createOutput: string | null = null;
         try {
-          createOutput = this.#io.runTmux(createArgs);
+          createOutput = await create();
+          // Somebody changed the window in between. tmux did nothing.
+          for (let again = 0; createOutput === PANE_MOVED && again < 3; again += 1) {
+            source = await resolveSource();
+            createOutput = await create();
+          }
         } catch (error) {
-          runtime =
-            placement.kind === "split"
-              ? this.#runtimeForCreationMarker(workspace.sessionName, request.operationId, "pane")
-              : null;
+          // Once tmux makes it, its mark says what it is for: nothing to remember here.
+          if (error instanceof TmuxReadStopped)
+            throw new TmuxOutcomeUnknownError(error, "the new pane was made");
+          if (tmuxUnanswered(error)) throw error;
+          runtime = await this.#markedRuntime(
+            workspace.sessionName,
+            request.operationId,
+            asked,
+            runtimeScope,
+            "own",
+          );
           if (!runtime) {
             if (this.#io.creationFailureCannotHaveMutated(error)) throw error;
             throw new WorkspacePaneCreationError(
@@ -950,6 +1012,11 @@ export class WorkspacePaneCreationAuthority {
             );
           }
         }
+        if (createOutput === PANE_MOVED)
+          throw new WorkspacePaneCreationError("pane_creation_failed", {
+            operationId: request.operationId,
+            reason: "pane_moved",
+          });
         if (!runtime) {
           try {
             runtime = parseCreatedRuntime(
@@ -970,7 +1037,8 @@ export class WorkspacePaneCreationAuthority {
       this.#assertActive(request.operationId);
 
       const options: ReadonlyArray<readonly [string, string]> = [
-        [CREATION_OPTION, request.operationId],
+        [CREATION_OPTION, runtime.creationId],
+        [UNFINISHED_OPTION, asked],
         [SEMANTIC_PANE_OPTION, resource.semanticPaneId],
         ["@ide_type", resource.kind === "agent" ? "agent" : "shell"],
         ["@ide_role", resource.role ?? "shell"],
@@ -981,17 +1049,17 @@ export class WorkspacePaneCreationAuthority {
         [MISSION_OPTION, resource.missionId ?? ""],
       ];
       for (const [option, value] of options) {
-        this.#io.runTmux(["set-option", "-p", "-t", runtime.paneId, option, value]);
+        await this.#io.runTmux(["set-option", "-p", "-t", runtime.paneId, option, value]);
       }
       if (runtime.scope === "window") {
-        this.#io.runTmux([
+        await this.#io.runTmux([
           "rename-window",
           "-t",
           runtime.windowId,
           tmuxFormatLiteral(resource.displayTitle),
         ]);
       } else {
-        this.#io.runTmux([
+        await this.#io.runTmux([
           "select-pane",
           "-t",
           runtime.paneId,
@@ -999,14 +1067,16 @@ export class WorkspacePaneCreationAuthority {
           tmuxFormatLiteral(resource.displayTitle),
         ]);
       }
-      const inspected = this.#io.runTmux(inspectArgs(runtime));
+      const inspected = await this.#io.runTmux(inspectArgs(runtime));
       if (!inspectMatches(inspected, runtime, resource)) {
         throw new WorkspacePaneCreationError("pane_creation_failed", {
           operationId: request.operationId,
           workspaceName: workspace.name,
         });
       }
+      await this.#io.runTmux(["set-option", "-p", "-u", "-t", runtime.paneId, UNFINISHED_OPTION]);
       this.#assertActive(request.operationId);
+      this.#unknownPanes.delete(asked);
 
       const result = WorkspacePaneCreateMutationResultSchemaZ.parse({
         operationId: request.operationId,
@@ -1022,6 +1092,14 @@ export class WorkspacePaneCreationAuthority {
       });
       return result;
     } catch (error) {
+      // Not remembered: the same operation may be sent again once tmux answers.
+      if (tmuxUnanswered(error)) {
+        if (!runtime) throw this.#unanswered(error, request);
+        // It stays: the next request for the same pane finds it and finishes it.
+        this.#paneUnknown(asked, runtime.creationId);
+        const unknown = new TmuxOutcomeUnknownError(error, "the new pane was made");
+        throw this.#unanswered(unknown, request);
+      }
       const mapped =
         error instanceof WorkspacePaneCreationError
           ? error
@@ -1033,7 +1111,8 @@ export class WorkspacePaneCreationAuthority {
               },
               error,
             );
-      if (runtime && !this.#cleanupOwnedRuntime(runtime)) {
+      // What was there before this request isn't closed.
+      if (runtime && created && !(await this.#cleanupOwnedRuntime(runtime))) {
         return this.#rememberFailure(
           request,
           requestFingerprint,
@@ -1051,6 +1130,30 @@ export class WorkspacePaneCreationAuthority {
     }
   }
 
+  #unanswered(
+    error: unknown,
+    request: WorkspacePaneCreateMutationRequest,
+  ): WorkspacePaneCreationError {
+    return new WorkspacePaneCreationError(
+      "workspace_unavailable",
+      {
+        operationId: request.operationId,
+        workspaceName: request.intent.workspaceName,
+        reason: "tmux_not_answering",
+      },
+      error instanceof TmuxNotAnsweringError ? error : new TmuxNotAnsweringError(error),
+    );
+  }
+
+  #paneUnknown(asked: string, creationId: string): void {
+    this.#unknownPanes.delete(asked);
+    this.#unknownPanes.set(asked, creationId);
+    for (const oldest of this.#unknownPanes.keys()) {
+      if (this.#unknownPanes.size <= MAX_LIVE_OR_UNSAFE_OPERATIONS) break;
+      this.#unknownPanes.delete(oldest);
+    }
+  }
+
   #assertActive(operationId?: string): void {
     if (this.#disposed) throw this.#disposedError(operationId);
   }
@@ -1062,11 +1165,11 @@ export class WorkspacePaneCreationAuthority {
     });
   }
 
-  #replay(
+  async #replay(
     existing: OperationRecord,
     request: WorkspacePaneCreateMutationRequest,
     requestFingerprint: string,
-  ): WorkspacePaneCreateMutationResult {
+  ): Promise<WorkspacePaneCreateMutationResult> {
     if (existing.fingerprint !== requestFingerprint) {
       throw new WorkspacePaneCreationError("operation_conflict", {
         operationId: request.operationId,
@@ -1074,9 +1177,10 @@ export class WorkspacePaneCreationAuthority {
     }
     if (existing.status === "error") throw existing.error;
     try {
-      const inspected = this.#io.runTmux(inspectArgs(existing.runtime));
+      const inspected = await this.#io.runTmux(inspectArgs(existing.runtime));
       if (!inspectMatches(inspected, existing.runtime, existing.result.resource)) throw new Error();
     } catch (cause) {
+      if (tmuxUnanswered(cause)) throw this.#unanswered(cause, request);
       const changed = new WorkspacePaneCreationError(
         "pane_resource_changed",
         {
@@ -1098,30 +1202,33 @@ export class WorkspacePaneCreationAuthority {
     });
   }
 
-  #target(sessionName: string): ExactTarget {
-    return exactTarget((args) => this.#io.runTmux(args), sessionName);
+  #target(sessionName: string): Promise<ExactTarget> {
+    return exactTargetAsync((args) => this.#io.runTmux(args), sessionName);
   }
 
-  #resolveSemanticPane(sessionName: string, semanticPaneId: string): string {
-    const output = this.#io.runTmux([
+  async #resolveSemanticPane(
+    sessionName: string,
+    semanticPaneId: string,
+  ): Promise<PanePlace & { readonly paneId: string }> {
+    const output = await this.#io.runTmux([
       "list-panes",
       "-s",
       "-t",
-      this.#target(sessionName),
+      await this.#target(sessionName),
       "-F",
-      `#{pane_id}\t#{${SEMANTIC_PANE_OPTION}}`,
+      `#{pane_id}\t#{window_id}\t#{pane_index}\t#{${SEMANTIC_PANE_OPTION}}`,
     ]);
     const matches = output
       .split("\n")
       .filter(Boolean)
       .flatMap((line) => {
-        const [paneId, semanticId, extra] = line.split("\t");
-        if (extra !== undefined || !/^%[0-9]+$/u.test(paneId ?? "")) {
+        const [paneId = "", windowId = "", index = "", semanticId, extra] = line.split("\t");
+        if (extra !== undefined || !/^%\d+ @\d+ \d+$/u.test(`${paneId} ${windowId} ${index}`)) {
           throw new WorkspacePaneCreationError("workspace_unavailable", {
             reason: "pane_listing_shape",
           });
         }
-        return semanticId === semanticPaneId ? [paneId!] : [];
+        return semanticId === semanticPaneId ? [{ paneId, windowId, index: Number(index) }] : [];
       });
     if (matches.length === 0) {
       throw new WorkspacePaneCreationError("pane_not_found", { semanticPaneId });
@@ -1132,10 +1239,10 @@ export class WorkspacePaneCreationAuthority {
     return matches[0]!;
   }
 
-  #cleanupOwnedRuntime(runtime: RuntimePaneIdentity): boolean {
+  async #cleanupOwnedRuntime(runtime: RuntimePaneIdentity): Promise<boolean> {
     if (runtime.scope === "pane") return this.#cleanupOwnedPane(runtime);
     try {
-      const proof = this.#io.runTmux([
+      const proof = await this.#io.runTmux([
         "list-panes",
         "-t",
         runtime.windowId,
@@ -1157,12 +1264,13 @@ export class WorkspacePaneCreationAuthority {
       ) {
         return false;
       }
-      this.#io.runTmux(["kill-window", "-t", runtime.windowId]);
+      // Its window closes with it, but never a pane that somebody adds right now.
+      await this.#io.runTmux(["kill-pane", "-t", runtime.paneId]);
       return true;
     } catch {
       // If the exact window is already gone, no created process remains to clean.
       try {
-        this.#io.runTmux(["display-message", "-p", "-t", runtime.windowId, "#{window_id}"]);
+        await this.#io.runTmux(["display-message", "-p", "-t", runtime.windowId, "#{window_id}"]);
         return false;
       } catch (error) {
         return this.#io.isMissingTmuxTarget(error);
@@ -1170,9 +1278,9 @@ export class WorkspacePaneCreationAuthority {
     }
   }
 
-  #cleanupOwnedPane(runtime: RuntimePaneIdentity): boolean {
+  async #cleanupOwnedPane(runtime: RuntimePaneIdentity): Promise<boolean> {
     try {
-      const proof = this.#io.runTmux([
+      const proof = await this.#io.runTmux([
         "display-message",
         "-p",
         "-t",
@@ -1180,11 +1288,11 @@ export class WorkspacePaneCreationAuthority {
         `#{pane_id}\t#{window_id}\t#{${CREATION_OPTION}}`,
       ]);
       if (proof !== `${runtime.paneId}\t${runtime.windowId}\t${runtime.creationId}`) return false;
-      this.#io.runTmux(["kill-pane", "-t", runtime.paneId]);
+      await this.#io.runTmux(["kill-pane", "-t", runtime.paneId]);
       return true;
     } catch {
       try {
-        this.#io.runTmux(["display-message", "-p", "-t", runtime.paneId, "#{pane_id}"]);
+        await this.#io.runTmux(["display-message", "-p", "-t", runtime.paneId, "#{pane_id}"]);
         return false;
       } catch (error) {
         return this.#io.isMissingTmuxTarget(error);
@@ -1192,57 +1300,63 @@ export class WorkspacePaneCreationAuthority {
     }
   }
 
-  #runtimeForCreationMarker(
+  /**
+   * The pane that this operation made. Else, unless only its own one counts,
+   * one that another operation made for the same intent and didn't finish, or
+   * never heard of again.
+   */
+  async #markedRuntime(
     sessionName: string,
-    creationId: string,
+    operationId: string,
+    asked: string,
     scope: RuntimePaneIdentity["scope"],
-  ): RuntimePaneIdentity | null {
-    const output = this.#io.runTmux([
+    which: "any" | "own" = "any",
+  ): Promise<RuntimePaneIdentity | null> {
+    const output = await this.#io.runTmux([
       "list-panes",
       "-s",
       "-t",
-      this.#target(sessionName),
+      await this.#target(sessionName),
       "-F",
-      `#{pane_id}\t#{window_id}\t#{${CREATION_OPTION}}`,
+      `#{pane_id}\t#{window_id}\t#{${CREATION_OPTION}}\t#{${UNFINISHED_OPTION}}\t#{pane_dead}`,
     ]);
-    const matches = output
-      .split("\n")
-      .filter(Boolean)
-      .flatMap((line) => {
-        const [paneId, windowId, marker, extra] = line.split("\t");
-        if (
-          extra !== undefined ||
-          !/^%[0-9]+$/u.test(paneId ?? "") ||
-          !/^@[0-9]+$/u.test(windowId ?? "")
-        ) {
-          throw new WorkspacePaneCreationError("pane_resource_changed", { creationId });
-        }
-        return marker === creationId
-          ? [
-              {
-                paneId: paneId!,
-                windowId: windowId!,
-                creationId,
-                scope,
-                provisionalWindowName:
-                  scope === "window" ? provisionalWindowName(creationId) : null,
-                ownershipProof: "creation-marker" as const,
-              },
-            ]
-          : [];
+    const unknown = this.#unknownPanes.get(asked);
+    const own: RuntimePaneIdentity[] = [];
+    const same: RuntimePaneIdentity[] = [];
+    for (const line of output.split("\n").filter(Boolean)) {
+      const [paneId, windowId, creationId = "", unfinished = "", dead, extra] = line.split("\t");
+      if (
+        extra !== undefined ||
+        !/^%[0-9]+$/u.test(paneId ?? "") ||
+        !/^@[0-9]+$/u.test(windowId ?? "")
+      ) {
+        throw new WorkspacePaneCreationError("pane_resource_changed", { creationId: operationId });
+      }
+      if (!creationId) continue;
+      const byRequest = creationId === operationId;
+      const counts = which === "any" && dead !== "1";
+      if (!byRequest && (!counts || (creationId !== unknown && unfinished !== asked))) continue;
+      (byRequest ? own : same).push({
+        paneId: paneId!,
+        windowId: windowId!,
+        creationId,
+        scope,
+        provisionalWindowName: scope === "window" ? provisionalWindowName(creationId) : null,
+        ownershipProof: "creation-marker",
+        ...(unfinished && { unfinished }),
       });
-    if (matches.length === 0) return null;
-    if (matches.length > 1) {
-      throw new WorkspacePaneCreationError("pane_resource_changed", { creationId });
     }
-    return matches[0]!;
+    if (own.length > 1) {
+      throw new WorkspacePaneCreationError("pane_resource_changed", { creationId: operationId });
+    }
+    return own[0] ?? same[0] ?? null;
   }
 
-  #canResumeMarkedRuntime(
+  async #canResumeMarkedRuntime(
     runtime: RuntimePaneIdentity,
     resource: WorkspacePaneCreatedResource,
-  ): boolean {
-    const output = this.#io.runTmux([
+  ): Promise<boolean> {
+    const output = await this.#io.runTmux([
       "display-message",
       "-p",
       "-t",
@@ -1257,11 +1371,17 @@ export class WorkspacePaneCreationAuthority {
         "#{@ide_name}",
         `#{${HARNESS_OPTION}}`,
         `#{${MISSION_OPTION}}`,
+        "#{window_name}",
       ].join("\t"),
     ]);
     const fields = output.split("\t");
+    const name = fields[9];
     if (
-      fields.length !== 9 ||
+      fields.length !== 10 ||
+      // Somebody gave the window a name of their own.
+      (runtime.scope === "window" &&
+        name !== runtime.provisionalWindowName &&
+        name !== resource.displayTitle) ||
       fields[0] !== runtime.paneId ||
       fields[1] !== runtime.windowId ||
       fields[3] !== runtime.creationId
@@ -1269,20 +1389,20 @@ export class WorkspacePaneCreationAuthority {
       return false;
     }
     const expected = expectedPaneFacts(resource, runtime.creationId);
-    return fields.slice(2).every((value, index) => value === "" || value === expected[index]);
+    return fields.slice(2, 9).every((value, index) => value === "" || value === expected[index]);
   }
 
-  #completedRuntime(
+  async #completedRuntime(
     sessionName: string,
     creationId: string,
     resource: WorkspacePaneCreatedResource,
     scope: RuntimePaneIdentity["scope"],
-  ): RuntimePaneIdentity | null {
-    const output = this.#io.runTmux([
+  ): Promise<RuntimePaneIdentity | null> {
+    const output = await this.#io.runTmux([
       "list-panes",
       "-s",
       "-t",
-      this.#target(sessionName),
+      await this.#target(sessionName),
       "-F",
       ["#{pane_id}", "#{window_id}", `#{${CREATION_OPTION}}`, `#{${SEMANTIC_PANE_OPTION}}`].join(
         "\t",
@@ -1314,12 +1434,12 @@ export class WorkspacePaneCreationAuthority {
       throw new WorkspacePaneCreationError("pane_resource_changed", { creationId });
     }
     const runtime = candidates[0]!;
-    const inspected = this.#io.runTmux(inspectArgs(runtime));
+    const inspected = await this.#io.runTmux(inspectArgs(runtime));
     if (!inspectMatches(inspected, runtime, resource)) {
       throw new WorkspacePaneCreationError("pane_resource_changed", { creationId });
     }
     if (scope === "window") {
-      const topology = this.#io.runTmux([
+      const topology = await this.#io.runTmux([
         "list-panes",
         "-t",
         runtime.windowId,
@@ -1333,15 +1453,15 @@ export class WorkspacePaneCreationAuthority {
     return runtime;
   }
 
-  #provisionalRuntimes(
+  async #provisionalRuntimes(
     sessionName: string,
     expectedWindowName: string,
     creationId: string,
-  ): ProvisionalRuntimeIdentity[] {
-    const output = this.#io.runTmux([
+  ): Promise<ProvisionalRuntimeIdentity[]> {
+    const output = await this.#io.runTmux([
       "list-windows",
       "-t",
-      this.#target(sessionName),
+      await this.#target(sessionName),
       "-F",
       "#{window_id}\t#{window_name}\t#{window_panes}\t#{pane_id}",
     ]);
@@ -1369,15 +1489,15 @@ export class WorkspacePaneCreationAuthority {
     return matches;
   }
 
-  #retireClosedResources(): void {
+  async #retireClosedResources(request: WorkspacePaneCreateMutationRequest): Promise<void> {
     for (const [operationId, record] of this.#operations) {
       if (record.status !== "success") continue;
       try {
         // A mismatched-but-present pane is retained and will fail closed on
         // replay. Only a typed exact-target absence can retire idempotency.
-        const inspected = this.#io.runTmux(inspectArgs(record.runtime));
+        const inspected = await this.#io.runTmux(inspectArgs(record.runtime));
         if (inspectMatches(inspected, record.runtime, record.result.resource)) continue;
-        this.#io.runTmux([
+        await this.#io.runTmux([
           "list-panes",
           "-t",
           record.runtime.windowId,
@@ -1385,6 +1505,8 @@ export class WorkspacePaneCreationAuthority {
           "#{pane_id}\t#{window_id}",
         ]);
       } catch (error) {
+        // Each question would take the whole time limit.
+        if (tmuxUnanswered(error)) throw this.#unanswered(error, request);
         if (this.#io.isMissingTmuxTarget(error)) this.#operations.delete(operationId);
       }
     }

@@ -92,7 +92,7 @@ describe.skipIf(!hasTmux)("workspace pane creation live tmux boundary", () => {
       registry,
       io: {
         canonicalProjectDir: () => root,
-        runTmux: runOnSocket,
+        runTmux: async (args) => runOnSocket(args),
         isMissingTmuxTarget: () => false,
         creationFailureCannotHaveMutated: () => false,
         resolveHarness: async () => ({
@@ -139,8 +139,9 @@ describe.skipIf(!hasTmux)("workspace pane creation live tmux boundary", () => {
     expect(JSON.stringify(result)).not.toMatch(/paneId|windowId|sessionName|cwd|argv|env/u);
 
     const createCall = calls.find((call) => call[0] === "new-window")!;
-    expect(createCall.at(-1)).toContain("'one two'");
-    expect(createCall.at(-1)).toContain(`'$(touch ${commandInjectionPath})'`);
+    const launched = createCall[createCall.indexOf(";") - 1];
+    expect(launched).toContain("'one two'");
+    expect(launched).toContain(`'$(touch ${commandInjectionPath})'`);
     const runtimeTargetCalls = calls.filter(
       (call) =>
         ["set-option", "display-message", "rename-window"].includes(call[0] ?? "") &&
@@ -178,7 +179,7 @@ describe.skipIf(!hasTmux)("workspace pane creation live tmux boundary", () => {
       maxLiveOrUnsafeOperations: 1,
       io: {
         canonicalProjectDir: () => root,
-        runTmux: runOnSocket,
+        runTmux: async (args) => runOnSocket(args),
         isMissingTmuxTarget: (error) =>
           String((error as { stderr?: unknown }).stderr ?? error).includes("can't find"),
         creationFailureCannotHaveMutated: () => false,

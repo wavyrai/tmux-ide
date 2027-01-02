@@ -11,9 +11,14 @@ import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { fleetSessionIdForName } from "../../command-center/resources/fleet-catalog.ts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { registerProject } from "../project-registry.ts";
-import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+import {
+  getDefaultWorkspaceRegistry,
+  WorkspaceRegistry,
+  _setDefaultWorkspaceRegistryForTests,
+} from "../workspace-registry.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 const BUILT_CLI = fileURLToPath(new URL("../../../../../bin/cli.js", import.meta.url));
@@ -153,7 +158,7 @@ case " $* " in
 *" send-keys "*" Enter "*) [ -f '${freezeAt.enter}' ] && kill -STOP $(cat '${root}/pid') ;;
 *" send-keys "*) [ -f '${freezeAt.text}' ] && kill -STOP $(cat '${root}/pid') ;;
 *if-shell*set-option*@tmux_ide_workspace_name*|*if-shell*set-option*@tmux_ide_adopted*) [ -f '${freezeAt.mark}' ] && kill -STOP $(cat '${root}/pid') ;;
-*if-shell*new-session*|*" new-session "*)
+*if-shell*new-session*|*if-shell*new-window*|*if-shell*split-window*|*" new-session "*)
   [ -f '${freezeAt.ask}' ] && kill -STOP $(cat '${root}/pid')
   if [ -f '${freezeAt.start}' ]; then
     '${executable}' "$@"; result=$?
@@ -330,6 +335,170 @@ exec '${executable}' "$@"
           expect(tmux("show-options", "-v", "-t", `=${name}:`, mark)).not.toBe("");
         });
       });
+    });
+
+    describe("a new agent or pane", () => {
+      let count = 0;
+      const catalog = async () => {
+        const answer = await fetch(`${handle!.apiBaseUrl}/api/resources/fleet-catalog`, {
+          headers: { Authorization: `Bearer ${ownerToken}` },
+        });
+        return (await answer.json()) as {
+          catalogRevision: string;
+          sessions: { sessionId: string; agents: { agentId: string }[] }[];
+        };
+      };
+      const existing = (placement: string) => ({
+        ...{ kind: "existing-session", placement, cwd: root, inheritTargetCwd: false },
+        fleetSessionId: fleetSessionIdForName("loose"),
+        targetSemanticPaneId: placement === "window" ? null : "pane.loose",
+      });
+      const wanted: Record<string, () => Promise<[path: string, body: object]>> = {
+        "an agent in a new session": async () => [
+          "/api/v2/action/fleet.agent.provision",
+          { target: { kind: "new-session", displayName: `Agent ${(count += 1)}`, cwd: root } },
+        ],
+        "an agent in a window": async () => [
+          "/api/v2/action/fleet.agent.provision",
+          { target: existing("window") },
+        ],
+        "an agent in a split": async () => [
+          "/api/v2/action/fleet.agent.provision",
+          { target: existing("split-h") },
+        ],
+        "a window": async () => [
+          "/api/v2/action/workspace.pane.create",
+          { workspaceName: "loose", kind: "terminal", displayTitle: `Pane ${(count += 1)}` },
+        ],
+        "a split": async () => [
+          "/api/v2/action/workspace.pane.create",
+          {
+            ...{ workspaceName: "loose", kind: "terminal", displayTitle: `Pane ${(count += 1)}` },
+            placement: {
+              ...{ kind: "split", direction: "right", targetSemanticPaneId: "pane.loose" },
+            },
+          },
+        ],
+      };
+      const prepared = async (what: string) => {
+        const [path, body] = await wanted[what]!();
+        if (!path.endsWith("provision")) return { path, body: async () => body };
+        const agent = { command: "sleep 600", harness: "claude", displayTitle: `Agent ${count}` };
+        const revision = async () => (await catalog()).catalogRevision;
+        const first = await revision();
+        let asked = false;
+        // Somebody who asks again has looked again.
+        const next = async () => {
+          const expectedCatalogRevision = asked ? await revision() : first;
+          asked = true;
+          return { ...body, ...agent, expectedCatalogRevision };
+        };
+        return { path, body: next };
+      };
+      const all = () =>
+        tmux("list-panes", "-a", "-F", "#{session_name} #{pane_id}")
+          .split("\n")
+          .filter((line) => !line.startsWith("_tmux-ide"));
+      const made = () => asked("new-window") + asked("split-window") + asked("new-session");
+
+      beforeAll(() => {
+        tmux("resize-window", "-t", "=loose:", "-x", "400", "-y", "50");
+        tmux("set-option", "-t", "=loose:", "@tmux_ide_adopted", "1");
+        const pane = tmux("display-message", "-p", "-t", "=loose:", "#{pane_id}");
+        tmux("set-option", "-p", "-t", pane, "@tmux_ide_pane_id", "pane.loose");
+        const registry = getDefaultWorkspaceRegistry();
+        if (!registry.has("loose"))
+          registry.add({ name: "loose", sessionName: "loose", projectDir: join(root, "loose") });
+      });
+
+      describe.each(Object.keys(wanted))("%s", (what) => {
+        it.each([
+          ["room", async () => {}],
+          ["no room", fillQueue],
+        ])("isn't made when the queue has %s, and the answer says so", async (_, fill) => {
+          const { path, body } = await prepared(what);
+          const [before, count, first] = [all(), made(), await body()];
+          freeze();
+          await fill();
+          const answer = await besideOthers(post(path, first));
+          goOn();
+          expect(answer.body).toMatchObject({
+            ok: false,
+            error: {
+              code: "workspace_unavailable",
+              message: expect.stringMatching(/^tmux does not answer, so nothing was started/u),
+            },
+          });
+          await pause(500);
+          expect(all()).toEqual(before);
+          expect(made()).toBe(count);
+        });
+
+        it.each([
+          ["is asked for it", freezeAt.ask],
+          ["made it", freezeAt.start],
+        ])("is made once when tmux freezes once it %s", async (_, file) => {
+          const { path, body } = await prepared(what);
+          const [before, count, first] = [all(), made(), await body()];
+          writeFileSync(file, "");
+          thawLater();
+          const answer = await besideOthers(post(path, first));
+          expect(answer.body).toMatchObject({
+            ok: false,
+            error: {
+              code: "workspace_unavailable",
+              message: expect.stringMatching(
+                /^tmux stopped answering, so nobody knows whether the (agent was started|new pane)/u,
+              ),
+            },
+          });
+          rmSync(file);
+          goOn();
+          const added = () => all().filter((line) => !before.includes(line));
+          const left = await vi.waitFor(() => {
+            expect(added()).toHaveLength(1);
+            return added();
+          });
+          const again = await post(path, await body());
+          expect(again.body).toMatchObject({ ok: true, result: { outcome: "created" } });
+          expect(added()).toEqual(left);
+          expect(made()).toBe(count + 1);
+          const [, pane] = left[0]!.split(" ");
+          expect(tmux("show-options", "-pqv", "-t", pane!, "@tmux_ide_unfinished")).toBe("");
+          expect(tmux("show-options", "-pqv", "-t", pane!, "@tmux_ide_pane_id")).not.toBe("");
+          tmux("kill-pane", "-t", pane!);
+        });
+      });
+
+      it.each(["stop", "restart", "kill"])(
+        "lets an agent be when it can't %s it",
+        async (mutation) => {
+          const { path, body } = await prepared("an agent in a window");
+          expect((await post(path, await body())).body).toMatchObject({ ok: true });
+          const { catalogRevision, sessions } = await catalog();
+          const { sessionId, agents } = sessions.find(
+            (session) => session.sessionId === fleetSessionIdForName("loose"),
+          )!;
+          const before = tmux("list-panes", "-a", "-F", "#{pane_id} #{pane_pid}");
+          freeze();
+          const answer = await besideOthers(
+            post("/api/v2/action/fleet.agent.mutate", {
+              ...{ fleetSessionId: sessionId, agentId: agents.at(-1)!.agentId, mutation },
+              expectedCatalogRevision: catalogRevision,
+            }),
+          );
+          goOn();
+          expect(answer.body).toMatchObject({
+            ok: false,
+            error: {
+              code: "workspace_unavailable",
+              message: expect.stringMatching(/^tmux doesn't say/u),
+            },
+          });
+          await pause(500);
+          expect(tmux("list-panes", "-a", "-F", "#{pane_id} #{pane_pid}")).toBe(before);
+        },
+      );
     });
 
     it.each([

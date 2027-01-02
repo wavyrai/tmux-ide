@@ -4,7 +4,7 @@ import {
   type WorkspaceSessionCreateResult,
 } from "@tmux-ide/contracts";
 import { FleetLifecycleAuthority } from "./fleet-lifecycle-authority.ts";
-import { sessionTmuxRun } from "./session-creation-server.ts";
+import { sessionTmuxRun } from "./tmux-unanswered.ts";
 import type { WorkspaceRegistry } from "./workspace-registry.ts";
 
 /** Bounded online-server creation. The existing lifecycle owns idempotency and workspace naming. */
@@ -30,11 +30,9 @@ export function createNativeTmuxSessionCreator(options: {
     productVersion: "scoped-owner",
     startedAt: new Date().toISOString(),
     registry: options.registry,
-    runTmux() {
-      throw new Error("Only sessions are made here");
-    },
+    runTmux: () => Promise.reject(new Error("Only sessions are made here")),
     sessionServer: async () => server,
-    readFleet: () => [],
+    readFleet: async () => [],
     ensureChromeUpdater: false,
   });
   return {

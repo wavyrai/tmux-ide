@@ -18,8 +18,13 @@ import {
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { createTmuxProcessCounter } from "../../../test-support/tmux-process-counter.ts";
+import { fleetSessionIdForName } from "../../command-center/resources/fleet-catalog.ts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
-import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+import {
+  getDefaultWorkspaceRegistry,
+  WorkspaceRegistry,
+  _setDefaultWorkspaceRegistryForTests,
+} from "../workspace-registry.ts";
 import { endTestServer, testServer, type TestServer } from "../../../test-support/end-server.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
@@ -358,6 +363,9 @@ describe
       handle = await startEmbeddedDaemon({ localBypassToken: ownerToken, silent: true });
       serverPid = Number(tmux("display-message", "-p", "#{pid}"));
       servers.push(testServer(serverPid));
+      const registry = getDefaultWorkspaceRegistry();
+      if (!registry.has("asked"))
+        registry.add({ name: "asked", sessionName: "two", projectDir: root });
       process.kill(serverPid, "SIGSTOP");
       try {
         await fill();
@@ -370,6 +378,21 @@ describe
         const changes: [action: string, body: object][] = [
           ["workspace.open", { projectDir: root }],
           ["workspace.session.create", { displayName: "New", cwd: root }],
+          ["workspace.pane.create", { workspaceName: "asked", kind: "terminal" }],
+          ...[
+            { kind: "new-session", displayName: "Agent", cwd: root },
+            {
+              ...{ kind: "existing-session", placement: "window", targetSemanticPaneId: null },
+              ...{ fleetSessionId: fleetSessionIdForName("two"), inheritTargetCwd: false },
+              cwd: root,
+            },
+          ].map((target): [string, object] => [
+            "fleet.agent.provision",
+            {
+              ...{ command: "sleep 60", harness: "claude", displayTitle: "Agent", target },
+              expectedCatalogRevision: "0".repeat(20),
+            },
+          ]),
         ];
         const { apiBaseUrl, instanceId } = handle;
         const answers = Promise.all([
@@ -389,10 +412,13 @@ describe
               },
               body: JSON.stringify(body),
             });
-            expect(await answer.json()).toMatchObject({
-              ok: false,
-              error: { code: "workspace_unavailable" },
-            });
+            expect([action, await answer.json()]).toMatchObject([
+              action,
+              {
+                ok: false,
+                error: { code: "workspace_unavailable" },
+              },
+            ]);
             answered = performance.now();
           }),
         ]);
