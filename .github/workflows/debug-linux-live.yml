@@ -14,7 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest archive 3 times, normal config", ref: f15b768196030392c3a54bad620fa7ed27c4f886, files: "src/lib/archive-file.test.ts src/lib/__tests__/private-operation-lock.test.ts" }
+          - { name: "rest upgrade 3 times", ref: fff26575a9cb7762320543bf84af56ca4bd2942e, files: "src/tmux-upgrade/upgrade-live.test.ts" }
+          - { name: "rest restore", ref: fff26575a9cb7762320543bf84af56ca4bd2942e, files: "src/restore-commands-live.test.ts src/restore-late-tmux-live.test.ts src/restore-unknown-tmux-live.test.ts src/lib/__tests__/installed-tmux-death-restore-live.test.ts" }
+          - { name: "rest units 3 times, normal config", ref: fff26575a9cb7762320543bf84af56ca4bd2942e, files: "src/restore-marks.test.ts" }
     steps:
       - uses: actions/checkout@v4
         with:
