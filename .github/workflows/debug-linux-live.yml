@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest archive2 live 3 times", ref: 49973c5e7b5c7e95d9c67516ea224491c1d1b497, files: "src/lib/pane-archive-live.test.ts" }
-          - { name: "rest archive2 normal config 3 times", ref: 49973c5e7b5c7e95d9c67516ea224491c1d1b497, files: "src/lib/pane-archive.test.ts src/lib/archive-file.test.ts src/architecture/tmux-starts.test.ts src/architecture/tmux-exact-targets.test.ts" }
+          - { name: "rest archive2b live 3 times", ref: 7782b00839f69f006aa22d6d2ed923f24afb05ff, files: "src/lib/pane-archive-live.test.ts" }
+          - { name: "rest archive2b normal config 3 times", ref: 7782b00839f69f006aa22d6d2ed923f24afb05ff, files: "src/lib/pane-archive.test.ts src/lib/archive-file.test.ts" }
     steps:
       - uses: actions/checkout@v4
         with:
