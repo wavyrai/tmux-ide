@@ -14,11 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest chatstate a 3 times", ref: 4c5c47a1e0c0dc52dda2539b076a1cdf56cc4dfc, files: "src/chat/chat-agent-state-live.test.ts" }
-          - { name: "rest chatstate b 3 times", ref: 4c5c47a1e0c0dc52dda2539b076a1cdf56cc4dfc, files: "src/chat/chat-agent-state-live.test.ts" }
-          - { name: "rest chatstate c 3 times", ref: 4c5c47a1e0c0dc52dda2539b076a1cdf56cc4dfc, files: "src/chat/chat-agent-state-live.test.ts" }
-          - { name: "rest chatstate d 3 times", ref: 4c5c47a1e0c0dc52dda2539b076a1cdf56cc4dfc, files: "src/chat/chat-agent-state-live.test.ts" }
-          - { name: "rest chats", ref: 4c5c47a1e0c0dc52dda2539b076a1cdf56cc4dfc, files: "src/chat/chat-panes-live.test.ts src/chat/chat-runtime-live.test.ts src/chat/chat-runtime-scope-live.test.ts" }
+          - { name: "rest chats", ref: f701c0e0bcc99dde647fe117731b7fe7511b622f, files: "src/chat/chat-agent-state-live.test.ts src/chat/chat-panes-live.test.ts src/chat/chat-runtime-live.test.ts src/chat/chat-runtime-scope-live.test.ts" }
+          - { name: "rest servers", ref: f701c0e0bcc99dde647fe117731b7fe7511b622f, files: "src/lib/__tests__/second-server-live.test.ts src/lib/__tests__/server-returns-live.test.ts src/lib/embedded-tmux-server-owners-live.test.ts src/lib/__tests__/slow-tmux-live.test.ts src/lib/__tests__/project-actions-frozen-tmux-live.test.ts" }
+          - { name: "rest restore", ref: f701c0e0bcc99dde647fe117731b7fe7511b622f, files: "src/restore-commands-live.test.ts src/restore-late-tmux-live.test.ts src/restore-unknown-tmux-live.test.ts src/lib/__tests__/installed-tmux-death-restore-live.test.ts" }
+          - { name: "rest upgrade", ref: f701c0e0bcc99dde647fe117731b7fe7511b622f, files: "src/tmux-upgrade/upgrade-live.test.ts" }
+          - { name: "rest units 3 times, normal config", ref: f701c0e0bcc99dde647fe117731b7fe7511b622f, files: "src/architecture/tmux-starts.test.ts src/chat/chat-runtime.test.ts src/chat/chat-runtime-server.test.ts src/lib/refused-socket-lsof.test.ts src/lib/run-program.test.ts src/lib/tmux-start.test.ts src/lib/process-work.test.ts src/lib/session-creation-server.test.ts src/restore-marks.test.ts" }
     steps:
       - uses: actions/checkout@v4
         with:
