@@ -21,6 +21,7 @@ import {
 import { attachPaneStreamWebSocket } from "../server/pane-stream-upgrade.ts";
 import { TmuxServerOwners } from "./tmux-server-owners.ts";
 import { createTmuxServerProbe } from "./tmux-server-registration.ts";
+import { TmuxNotAnsweringError } from "./tmux-unanswered.ts";
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 describe.skipIf(!hasTmux).sequential("independent native tmux server owners", () => {
@@ -66,16 +67,16 @@ describe.skipIf(!hasTmux).sequential("independent native tmux server owners", ()
     expect(tokens.every((token) => token.length > 32)).toBe(true);
     for (const index of [0, 1]) {
       expect(
-        owners[index]!.resolveInteractionSource(tokens[index]!, "shared", "pane.shared"),
+        await owners[index]!.resolveInteractionSource(tokens[index]!, "shared", "pane.shared"),
       ).not.toBeNull();
       expect(
-        owners[index]!.resolveInteractionSource(tokens[1 - index]!, "shared", "pane.shared"),
+        await owners[index]!.resolveInteractionSource(tokens[1 - index]!, "shared", "pane.shared"),
       ).toBeNull();
       expect(
-        owners[index]!.resolveInteractionSource(tokens[index]!, "missing", "pane.shared"),
+        await owners[index]!.resolveInteractionSource(tokens[index]!, "missing", "pane.shared"),
       ).toBeNull();
       expect(
-        owners[index]!.resolveInteractionSource(tokens[index]!, "shared", "pane.wrong"),
+        await owners[index]!.resolveInteractionSource(tokens[index]!, "shared", "pane.wrong"),
       ).toBeNull();
     }
     // A replaced installed credential invalidates the previous local grant.
@@ -87,7 +88,9 @@ describe.skipIf(!hasTmux).sequential("independent native tmux server owners", ()
       PANE_SOURCE_CREDENTIAL_OPTION,
       "replaced",
     ]);
-    expect(owners[0]!.resolveInteractionSource(tokens[0]!, "shared", "pane.shared")).toBeNull();
+    expect(
+      await owners[0]!.resolveInteractionSource(tokens[0]!, "shared", "pane.shared"),
+    ).toBeNull();
     tokens[0] = run(sockets[0]!, [
       "show-options",
       "-p",
@@ -96,7 +99,9 @@ describe.skipIf(!hasTmux).sequential("independent native tmux server owners", ()
       "shared:0.0",
       PANE_SOURCE_CREDENTIAL_OPTION,
     ]);
-    expect(owners[0]!.resolveInteractionSource(tokens[0]!, "shared", "pane.shared")).not.toBeNull();
+    expect(
+      await owners[0]!.resolveInteractionSource(tokens[0]!, "shared", "pane.shared"),
+    ).not.toBeNull();
     expect(owners[0]!.sessionRuntimeRegistry.sessionCount()).toBe(0);
     expect(owners[1]!.sessionRuntimeRegistry.sessionCount()).toBe(0);
     // Raw traffic must be visible before the first product mutation and must
@@ -221,7 +226,9 @@ describe.skipIf(!hasTmux).sequential("independent native tmux server owners", ()
     );
     await rename(owners[1]!, "beta");
     await owners[0]!.dispose();
-    expect(owners[0]!.resolveInteractionSource(tokens[0]!, "shared", "pane.shared")).toBeNull();
+    expect(
+      await owners[0]!.resolveInteractionSource(tokens[0]!, "shared", "pane.shared"),
+    ).toBeNull();
     expect(() => owners[0]!.interactionReceipts.read(beforeA)).toThrow("retired");
     await expect(owners[0]!.catalog()).rejects.toThrow("retired");
     await expect(rename(owners[0]!, "bad")).rejects.toThrow("retired");
@@ -326,13 +333,17 @@ describe.skipIf(!hasTmux).sequential("independent native tmux server owners", ()
         "managed:0.0",
         PANE_SOURCE_CREDENTIAL_OPTION,
       ]);
-      expect(oldA.resolveInteractionSource(oldToken, "managed", "pane.shared")).not.toBeNull();
+      expect(
+        await oldA.resolveInteractionSource(oldToken, "managed", "pane.shared"),
+      ).not.toBeNull();
       run(a, ["kill-server"]);
       // The old in-memory grant cannot authorize when its generation runner fails.
-      expect(oldA.resolveInteractionSource(oldToken, "managed", "pane.shared")).toBeNull();
+      await expect(
+        oldA.resolveInteractionSource(oldToken, "managed", "pane.shared"),
+      ).rejects.toBeInstanceOf(TmuxNotAnsweringError);
       run(a, ["new-session", "-d", "-s", "managed", "-n", "replacement", "sh"]);
       run(a, ["set-option", "-p", "-t", "managed:0.0", "@tmux_ide_pane_id", "pane.shared"]);
-      expect(oldA.resolveInteractionSource(oldToken, "managed", "pane.shared")).toBeNull();
+      expect(await oldA.resolveInteractionSource(oldToken, "managed", "pane.shared")).toBeNull();
       // A recreated socket immediately invalidates the old scope before refresh.
       await vi.waitFor(() =>
         expect(() =>
