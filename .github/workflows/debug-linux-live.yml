@@ -14,10 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest chats", ref: 40813d92cbca85fecdefc712beaecf791a200430, files: "src/chat/chat-agent-state-live.test.ts src/chat/chat-panes-live.test.ts src/chat/chat-runtime-live.test.ts src/chat/chat-runtime-scope-live.test.ts src/chat/chat-unanswered-live.test.ts src/lib/__tests__/chat-pane-daemon-live.test.ts" }
-          - { name: "rest credentials", ref: 40813d92cbca85fecdefc712beaecf791a200430, files: "src/lib/pane-io-live.test.ts src/lib/pane-source-credentials-frozen-live.test.ts src/lib/pane-source-credentials.live.test.ts src/lib/exact-session-target-live.test.ts" }
-          - { name: "rest panes", ref: 40813d92cbca85fecdefc712beaecf791a200430, files: "src/lib/__tests__/unanswered-panes-live.test.ts src/lib/__tests__/close-renamed-session-live.test.ts src/lib/tmux-server-owner-live.test.ts src/lib/tmux-server-session-open-live.test.ts src/lib/tmux-session-mutation-fence-names-live.test.ts src/lib/__tests__/slow-tmux-live.test.ts" }
-          - { name: "rest units 3 times, normal config", ref: 40813d92cbca85fecdefc712beaecf791a200430, files: "src/chat/chat-panes.test.ts src/chat/chat-runtime-agent-state.test.ts src/chat/chat-runtime-server.test.ts src/command-center/automation.test.ts src/lib/pane-source-credentials.test.ts src/lib/pane-source-discovery.test.ts src/lib/pane-tmux.test.ts src/lib/session-creation-server.test.ts src/terminal/session-runtime/multiplexer-backend.test.ts src/terminal/session-runtime/semantic-mutation-final-authorization.test.ts" }
+          - { name: "rest attach", ref: bd2c0bd2755840ecc1b4c79c6d6b48c36a119825, files: "src/lib/terminal-attachment-frozen-live.test.ts src/lib/__tests__/daemon-terminal-attachment-live.test.ts src/terminal/mirror/canonical-resize-publication-live.test.ts src/terminal/mirror/stock-split-resize-live.test.ts" }
+          - { name: "rest servers", ref: bd2c0bd2755840ecc1b4c79c6d6b48c36a119825, files: "src/lib/tmux-server-generation-runner-live.test.ts src/lib/tmux-server-owner-live.test.ts src/lib/embedded-tmux-server-owners-live.test.ts src/lib/__tests__/second-server-live.test.ts src/lib/__tests__/slow-tmux-live.test.ts src/lib/__tests__/server-returns-live.test.ts" }
+          - { name: "rest units 3 times, normal config", ref: bd2c0bd2755840ecc1b4c79c6d6b48c36a119825, files: "src/architecture/blocking-tmux.test.ts src/architecture/session-runtime-boundary.test.ts src/architecture/tmux-starts.test.ts src/lib/catalog-fleet-read.test.ts src/terminal/__tests__/native-runtime.test.ts src/terminal/__tests__/pty-tmux-attachment-launcher.test.ts src/terminal/__tests__/tmux-view-executor.test.ts" }
     steps:
       - uses: actions/checkout@v4
         with:
