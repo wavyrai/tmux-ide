@@ -105276,7 +105276,6 @@ var init_chat_runtime = __esm({
           if (found?.ok) return createdChat(found, chat.request);
         }
         if (unsettled.length === 0) return this.createForIntent(server, intent, origin);
-        this.assertOn(server);
         let again = this.madeAgain.get(origin.intent);
         if (again === void 0) {
           again = this.createForIntent(server, intent, origin).finally(
@@ -105393,6 +105392,7 @@ var init_chat_runtime = __esm({
         try {
           return await sessionTmuxRun(server.run, this.lifetime.signal)(args);
         } catch (error) {
+          this.assertOn(server);
           if (!tmuxUnanswered(error)) throw new ChatPaneCreateError("bad_request", missing);
           const { message: message2 } = new TmuxNotAnsweringError(error, "no chat was started");
           throw new ChatPaneCreateError("workspace_unavailable", message2);

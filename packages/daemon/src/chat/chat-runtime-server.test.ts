@@ -642,6 +642,7 @@ describe("a tmux that does not answer about a chat (#1238)", () => {
     server.instead = () => b.runtime.dispose().then(() => Promise.reject(new Error("cancelled")));
     await expect(b.runtime.create({ operationId: "op-1", intent })).rejects.toMatchObject({
       code: "workspace_unavailable",
+      message: "The daemon stops, so no chat was started.",
     });
   });
 

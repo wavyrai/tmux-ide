@@ -698,7 +698,6 @@ export class ChatRuntime implements ChatPaneBackend {
       if (found?.ok) return createdChat(found, chat.request);
     }
     if (unsettled.length === 0) return this.createForIntent(server, intent, origin);
-    this.assertOn(server);
     // tmux never made it. All that waited for that chat get the same new one.
     let again = this.madeAgain.get(origin.intent);
     if (again === undefined) {
@@ -848,6 +847,8 @@ export class ChatRuntime implements ChatPaneBackend {
     try {
       return await sessionTmuxRun(server.run, this.lifetime.signal)(args);
     } catch (error) {
+      // Then that is why, whatever tmux said.
+      this.assertOn(server);
       if (!tmuxUnanswered(error)) throw new ChatPaneCreateError("bad_request", missing);
       const { message } = new TmuxNotAnsweringError(error, "no chat was started");
       throw new ChatPaneCreateError("workspace_unavailable", message);
