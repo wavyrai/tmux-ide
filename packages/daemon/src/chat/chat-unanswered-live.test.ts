@@ -20,6 +20,7 @@ import {
 } from "./__fixtures__/chat-runtime-bench.ts";
 import { startsPlaceholder } from "./__fixtures__/fake-chat-tmux.ts";
 import type { TmuxRun } from "./chat-panes.ts";
+import { sendSignal } from "../../test-support/process-signal.ts";
 
 const executable = spawnSync("sh", ["-c", "command -v tmux"], { encoding: "utf8" }).stdout.trim();
 const LIMIT_MS = 800;
@@ -40,7 +41,7 @@ describe.skipIf(!hasTmux).sequential("a chat and a silent tmux", { timeout: 120_
       { pid, startTime },
       { timeoutMs: LIMIT_MS },
     );
-    const thaw = () => process.kill(Number(pid), "SIGCONT");
+    const thaw = () => sendSignal(pid, "SIGCONT");
     const split = ["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane];
     const pane = b.run(split).trim();
     await waitForIdleShell(b, pane);
@@ -56,7 +57,7 @@ describe.skipIf(!hasTmux).sequential("a chat and a silent tmux", { timeout: 120_
     cleanups.push(thaw);
     return {
       ...{ b, runtime, pane, thaw },
-      freeze: () => process.kill(Number(pid), "SIGSTOP"),
+      freeze: () => sendSignal(pid, "SIGSTOP"),
       through: (next: typeof through) => (through = next),
       shell: b.run(["display-message", "-p", "-t", pane, "#{pane_pid}"]).trim(),
       create: () =>

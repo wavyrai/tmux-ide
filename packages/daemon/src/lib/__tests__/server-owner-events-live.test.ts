@@ -13,6 +13,7 @@ import { onFleetFactsReadRequested } from "../../command-center/fleet-facts-trig
 import { tmuxServerProcesses } from "../tmux-server-process.ts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+import { sendSignal } from "../../../test-support/process-signal.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 // The run's tmux guard keeps named sockets in its own directory, so that is
@@ -113,7 +114,7 @@ describe
     /** tmux makes its socket file again; the server and its panes stay. */
     const remove = () => unlinkSync(socketPathOf.value(own[1]!));
     const remake = async () => {
-      process.kill(ownPid, "SIGUSR1");
+      sendSignal(ownPid, "SIGUSR1");
       await vi.waitFor(() => expect(existsSync(socketPathOf.value(own[1]!))).toBe(true));
       expect(Number(tmux(own, "display-message", "-p", "#{pid}"))).toBe(ownPid);
     };
@@ -162,7 +163,7 @@ describe
     }, 30_000);
 
     afterAll(async () => {
-      if (ownPid && alive(ownPid)) process.kill(ownPid, "SIGCONT");
+      if (ownPid && alive(ownPid)) sendSignal(ownPid, "SIGCONT");
       for (const client of clients) client.terminate();
       await handle?.stop({ gracefulMs: 100 }).catch(() => undefined);
       for (const server of [own, other])
@@ -233,13 +234,13 @@ describe
     });
 
     it("still waits for a frozen server, and answers once it goes on", async () => {
-      process.kill(ownPid, "SIGSTOP");
+      sendSignal(ownPid, "SIGSTOP");
       const client = await subscribe();
       try {
         await new Promise((resolve) => setTimeout(resolve, 7_000));
         expect(client.answer()).toBeUndefined();
       } finally {
-        process.kill(ownPid, "SIGCONT");
+        sendSignal(ownPid, "SIGCONT");
       }
       await client.answered(15_000);
       await client.close();
@@ -251,7 +252,7 @@ describe
     it("answers when another process has the number of its server (#1124)", async () => {
       // The number can't be given away here: a stopped server that the check calls another process.
       isOther.mockImplementation(async ({ pid }) => (pid === String(ownPid) ? true : null));
-      process.kill(ownPid, "SIGSTOP");
+      sendSignal(ownPid, "SIGSTOP");
       try {
         const client = await subscribe();
         // The first read still waits for its own time limit.
@@ -259,7 +260,7 @@ describe
         await client.close();
       } finally {
         isOther.mockRestore();
-        process.kill(ownPid, "SIGCONT");
+        sendSignal(ownPid, "SIGCONT");
       }
     });
 

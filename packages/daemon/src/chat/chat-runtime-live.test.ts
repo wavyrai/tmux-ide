@@ -25,6 +25,7 @@ import {
   waitFor,
   waitForIdleShell,
 } from "./__fixtures__/chat-runtime-bench.ts";
+import { sendSignal } from "../../test-support/process-signal.ts";
 
 useChatBenchHooks();
 describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
@@ -108,7 +109,7 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
     expect(runtime.isBoundChatPane(chatId, shell[1]!)).toBe(false);
     expect(parseChatOption(spoof, shell[1]!)).toBeNull();
 
-    process.kill(Number(real.pid), "SIGKILL");
+    sendSignal(real.pid, "SIGKILL");
     await waitFor(() => {
       const now = paneFacts(b, pane);
       return !now.dead && now.pid !== real.pid;
@@ -245,7 +246,7 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
     const seq = session.snapshot().seq;
     const before = paneFacts(b, pane);
 
-    process.kill(Number(before.pid), "SIGKILL");
+    sendSignal(before.pid, "SIGKILL");
     await waitFor(() => {
       const now = paneFacts(b, pane);
       return !now.dead && now.pid !== before.pid && chatOption(now.option, now.pid) !== null;
@@ -536,7 +537,7 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
 
     // The new daemon watches the pane it found: a dead placeholder comes back.
     const placeholder = paneFacts(b, pane).pid;
-    process.kill(Number(placeholder), "SIGKILL");
+    sendSignal(placeholder, "SIGKILL");
     await waitFor(() => {
       const now = paneFacts(b, pane);
       return !now.dead && now.pid !== placeholder && chatOption(now.option, now.pid) !== null;

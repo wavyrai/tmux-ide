@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
 import { endTestServer, testServer, type TestServer } from "../../../test-support/end-server.ts";
+import { sendSignal } from "../../../test-support/process-signal.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 
@@ -102,14 +103,14 @@ describe
         if (/^(?:\/private)?\/tmp\/tmux-\d+\//u.test(socketPath)) throw new Error(socketPath);
         rmSync(socketPath);
       } else {
-        process.kill(serverPid, "SIGSTOP");
+        sendSignal(serverPid, "SIGSTOP");
         await fillQueue();
       }
       handle = await startEmbeddedDaemon({ localBypassToken: ownerToken, silent: true });
     }, 60_000);
 
     afterAll(async () => {
-      if (serverPid) process.kill(serverPid, "SIGCONT");
+      if (serverPid) sendSignal(serverPid, "SIGCONT");
       for (const client of waiting) client.destroy();
       await handle?.stop({ gracefulMs: 100 }).catch(() => undefined);
       for (const server of servers) await endTestServer(server);
@@ -128,8 +129,8 @@ describe
       if (problem === "deleted") {
         expect(existsSync(socketPath)).toBe(false);
         // What the message says that the person has to do.
-        process.kill(serverPid, "SIGUSR1");
-      } else process.kill(serverPid, "SIGCONT");
+        sendSignal(serverPid, "SIGUSR1");
+      } else sendSignal(serverPid, "SIGCONT");
       for (const client of waiting) client.destroy();
       const why =
         problem === "deleted"

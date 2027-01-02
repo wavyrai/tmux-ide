@@ -11,6 +11,7 @@ import { createPaneTmux } from "./pane-tmux.ts";
 import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts";
 import { createPinnedWorkspaceTmuxAsyncRunner } from "./workspace-pane-creation.ts";
 import { WorkspaceRegistry } from "./workspace-registry.ts";
+import { sendSignal } from "../../test-support/process-signal.ts";
 
 /** Split, close, zoom, swap and rename on a private tmux that is slow or frozen (#1140). */
 
@@ -88,8 +89,8 @@ describe.skipIf(!executable).sequential("actions on panes, live tmux", () => {
     tmux("new-session", "-d", "-s", "other", "cat");
     for (const [name, pane] of Object.entries({ a, b, c }))
       tmux("set-option", "-p", "-t", pane, "@tmux_ide_pane_id", `pane.${name}`);
-    const freeze = () => process.kill(Number(pid), "SIGSTOP");
-    const thaw = () => process.kill(Number(pid), "SIGCONT");
+    const freeze = () => sendSignal(pid, "SIGSTOP");
+    const thaw = () => sendSignal(pid, "SIGCONT");
 
     const registry = new WorkspaceRegistry({
       dir: join(dir, "registry"),

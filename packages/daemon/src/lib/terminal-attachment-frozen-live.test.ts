@@ -21,6 +21,7 @@ import { createServerGenerationFencedTmuxAsyncRunner } from "./tmux-server-gener
 import { createNativeTmuxServerOwner } from "./tmux-server-owner.ts";
 import { createTmuxServerProbe } from "./tmux-server-registration.ts";
 import { _setDefaultWorkspaceRegistryForTests, WorkspaceRegistry } from "./workspace-registry.ts";
+import { processId, sendSignal } from "../../test-support/process-signal.ts";
 
 const found = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 const token = `owner-${randomUUID()}`;
@@ -50,9 +51,9 @@ describe.skipIf(!found).sequential.each([
 
   /** By itself after a while, or a daemon that waits for tmux would stop this test too. */
   const freeze = async () => {
-    const line = `sleep 25; kill -CONT ${serverPid}`;
+    const line = `sleep 25; kill -CONT ${processId(serverPid)}`;
     thaw = spawn("/bin/sh", ["-c", line], { stdio: "ignore", detached: true });
-    process.kill(serverPid, "SIGSTOP");
+    sendSignal(serverPid, "SIGSTOP");
     // Until the system refuses. On Linux the next client waits, on macOS it is refused.
     for (let connected = full; connected; ) {
       const client = createConnection({ path: socket });
@@ -66,7 +67,7 @@ describe.skipIf(!found).sequential.each([
   const goOn = () => {
     if (thaw?.pid) process.kill(-thaw.pid, "SIGKILL");
     thaw = null;
-    if (serverPid) process.kill(serverPid, "SIGCONT");
+    if (serverPid) sendSignal(serverPid, "SIGCONT");
     for (const client of waiting.splice(0)) client.destroy();
   };
   /** What came of `work`, which must not hold up this process, and how long it took. */
@@ -274,7 +275,7 @@ describe.skipIf(!found).sequential.each([
     writeFileSync(
       program,
       `#!/bin/sh
-case "$*" in *tmux-ide-session-v2*) : > '${frozen}'; kill -STOP ${serverPid};; esac
+case "$*" in *tmux-ide-session-v2*) : > '${frozen}'; kill -STOP ${processId(serverPid)};; esac
 exec '${executable}' "$@"
 `,
       { mode: 0o755 },

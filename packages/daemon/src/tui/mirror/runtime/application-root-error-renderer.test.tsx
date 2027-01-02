@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "bun:test";
+import { sendSignal } from "../../../../test-support/process-signal.ts";
 
 describe("root renderer error containment", () => {
   it.each(["uncaughtException", "unhandledRejection"])(
@@ -155,7 +156,7 @@ async function open(session: "own" | "other") {
 
 afterEach(async () => {
   for (const { pids, dir } of owned.splice(0)) {
-    for (const pid of pids) if (alive(pid)) process.kill(pid, "SIGKILL");
+    for (const pid of pids) if (alive(pid)) sendSignal(pid, "SIGKILL");
     const ended = await until(() => !pids.some(alive), 2_000);
     rmSync(dir, { recursive: true, force: true });
     expect(ended).toBe(true);
@@ -175,15 +176,15 @@ describe("the interface without its terminal", () => {
 
   it("is gone within 2 s after a hang-up signal while the terminal stays", async () => {
     const { pid } = await open("own");
-    process.kill(pid, "SIGHUP");
+    sendSignal(pid, "SIGHUP");
     expect(await until(() => !alive(pid), GONE_WITHIN_MS)).toBe(true);
   }, 30_000);
 
   it("stays when it is only stopped, resumed and left alone", async () => {
     const { pid } = await open("own");
-    process.kill(pid, "SIGSTOP");
+    sendSignal(pid, "SIGSTOP");
     await Bun.sleep(500);
-    process.kill(pid, "SIGCONT");
+    sendSignal(pid, "SIGCONT");
     await Bun.sleep(GONE_WITHIN_MS);
     expect(alive(pid)).toBe(true);
   }, 30_000);

@@ -13,6 +13,7 @@ import { ChatService, type ChatHarness } from "./chat-service.js";
 import { watchEventLoop } from "../lib/__tests__/event-loop-gap.ts";
 import { createServerGenerationFencedTmuxAsyncRunner } from "../lib/tmux-server-generation-runner.ts";
 import { parseAuthority } from "../tui/detect/classify.ts";
+import { sendSignal } from "../../test-support/process-signal.ts";
 
 /**
  * S6 (#896) on a private tmux server: the agent options the chat runtime
@@ -122,7 +123,7 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
     };
     cleanups.push(async () => {
       // A test that failed half-way may have left tmux frozen.
-      process.kill(Number(pid), "SIGCONT");
+      sendSignal(pid, "SIGCONT");
       await runtime.dispose();
       const kill = ["-S", tmuxSocket, "kill-server"];
       spawnSync(executable, kill, { stdio: "ignore", timeout: 5_000 });
@@ -167,12 +168,12 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
   it("never blocks the daemon while tmux is frozen, and stores the newest stamp after", async () => {
     const { runtime, chat, option, state, serverPid } = await liveChat();
     const frozen = async (work: () => Promise<void>) => {
-      process.kill(serverPid, "SIGSTOP");
+      sendSignal(serverPid, "SIGSTOP");
       const loop = watchEventLoop();
       try {
         await work();
       } finally {
-        process.kill(serverPid, "SIGCONT");
+        sendSignal(serverPid, "SIGCONT");
       }
       expect(loop.stop()).toBeLessThan(1_000);
     };
@@ -214,8 +215,8 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
         if (!args.join(" ").includes("'done:")) return run(args, signal);
         done = args;
         const server = Number(tmux("display-message", "-p", "#{pid}"));
-        process.kill(server, "SIGSTOP");
-        return run(args, signal).finally(() => (process.kill(server, "SIGCONT"), thawed()));
+        sendSignal(server, "SIGSTOP");
+        return run(args, signal).finally(() => (sendSignal(server, "SIGCONT"), thawed()));
       },
       every: (_ms, fn) => ((renew = fn), () => {}),
     });
@@ -264,14 +265,14 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
         return run(args, signal);
       },
     });
-    process.kill(serverPid, "SIGSTOP");
+    sendSignal(serverPid, "SIGSTOP");
     const from = performance.now();
     try {
       await chat.prompt({ viewer: "lane:app", text: "permission please" });
       await waitFor(() => writes > 0, "a write that waits for tmux");
       await runtime.dispose();
     } finally {
-      process.kill(serverPid, "SIGCONT");
+      sendSignal(serverPid, "SIGCONT");
     }
     expect(performance.now() - from).toBeLessThan(5_000);
     await waitFor(() => state() !== "working" && state() !== "blocked", "idle", 3_000);
@@ -338,14 +339,14 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
         if (args[0] !== "respawn-pane") return run(args, signal);
         respawns += 1;
         freeze();
-        return run(args, signal).finally(() => process.kill(serverPid, "SIGCONT"));
+        return run(args, signal).finally(() => sendSignal(serverPid, "SIGCONT"));
       },
     });
-    freeze = () => process.kill(serverPid, "SIGSTOP");
+    freeze = () => sendSignal(serverPid, "SIGSTOP");
     const panePid = () => Number(tmux("display-message", "-p", "-t", pane, "#{pane_pid}"));
     const first = panePid();
     expect(runtime.isBoundChatPane(chat.chatId, first)).toBe(true);
-    process.kill(first, "SIGKILL");
+    sendSignal(first, "SIGKILL");
     await waitFor(
       () => tmux("display-message", "-p", "-t", pane, "#{pane_dead}") === "1",
       "the dead pane",

@@ -96,7 +96,7 @@ describe("the parts of the live tests", () => {
   it.each([
     ["stands still", "for (;;);"],
     ["waits for ever", "await new Promise(() => {});"],
-  ])("end the run when a file %s, and name it with what runs", (_, hang) => {
+  ])("end the run when a file %s, and name it with what runs", async (_, hang) => {
     const { status, output, record } = run(
       {
         "src/hangs.test.mjs": `import { spawn } from "node:child_process";
@@ -112,7 +112,8 @@ it("hangs", async () => {
     expect(status).toBe(1);
     expect(output).toMatch(/Live tests: src\/hangs\.test\.mjs took more than/u);
     const [, pid] = /^\s*(\d+) .*sleep 4321$/mu.exec(output)!;
-    expect(() => process.kill(Number(pid), 0)).toThrow();
+    // It got its signal. On a busy machine the system clears it away a moment later.
+    await vi.waitFor(() => expect(() => process.kill(Number(pid), 0)).toThrow(), 2_000);
     expect(record.finished).toBe(false);
   });
 });

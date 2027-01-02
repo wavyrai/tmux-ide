@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ChatId } from "./chat-model.ts";
 import { parseChatOption } from "../terminal/protocol/chat-option.ts";
 import { CHAT_PANE_OPTION, ChatPaneWatcher, createChatPane, type TmuxRun } from "./chat-panes.ts";
+import { sendSignal } from "../../test-support/process-signal.ts";
 
 /** S2's pid-tied parser, with the pid it accepted, so assertions show the whole stamp. */
 function chatOption(value: string, panePid: string) {
@@ -208,7 +209,7 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
         "the first placeholder",
       );
 
-      process.kill(created.pid!);
+      sendSignal(created.pid, "SIGTERM");
       waitFor(() => paneFacts(server.run, created.pane).dead, "the pane to go dead");
       const deadFacts = paneFacts(server.run, created.pane);
       // Dead pane, stamp still names the exited pid: no badge.
@@ -287,7 +288,7 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
     await withServer(async (server) => {
       const first = await create(server, CHAT);
       const second = await create(server, SECOND);
-      process.kill(second.pid!);
+      sendSignal(second.pid, "SIGTERM");
       waitFor(() => paneFacts(server.run, second.pane).dead, "the second pane to go dead");
       const garbage = server
         .run(["split-window", "-t", server.sourcePane, "-P", "-F", "#{pane_id}", "sleep", "600"])

@@ -10,6 +10,7 @@ import {
 } from "./pane-source-credentials.ts";
 import { createServerGenerationFencedTmuxAsyncRunner } from "./tmux-server-generation-runner.ts";
 import { TmuxNotAnsweringError } from "./tmux-unanswered.ts";
+import { sendSignal } from "../../test-support/process-signal.ts";
 
 const executablePath = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 const LIMIT_MS = 800;
@@ -41,18 +42,18 @@ it.skipIf(!executablePath)("knows a pane again once a frozen tmux goes on", asyn
     const ask = () => authority.resolveBinding(token, "work", "pane.a");
     expect(await ask()).toMatchObject({ semanticPaneId: "pane.a" });
 
-    process.kill(server, "SIGSTOP");
+    sendSignal(server, "SIGSTOP");
     const delay = monitorEventLoopDelay({ resolution: 5 });
     delay.enable();
     await expect(ask()).rejects.toBeInstanceOf(TmuxNotAnsweringError);
     delay.disable();
     // A daemon that is blocked by the frozen tmux stands still for LIMIT_MS.
     expect(delay.max / 1e6).toBeLessThan(LIMIT_MS / 2);
-    process.kill(server, "SIGCONT");
+    sendSignal(server, "SIGCONT");
     expect(await ask()).toMatchObject({ semanticPaneId: "pane.a" });
     authority.dispose();
   } finally {
-    if (server) process.kill(server, "SIGCONT");
+    if (server) sendSignal(server, "SIGCONT");
     spawnSync(executablePath, ["-S", path, "kill-server"], { stdio: "ignore" });
     rmSync(root, { recursive: true, force: true });
   }

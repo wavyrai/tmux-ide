@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { respawnPaneHeld } from "./respawn-pane-held.ts";
+import { sendSignal } from "../../test-support/process-signal.ts";
 
 const hasTmux = spawnSync("tmux", ["-V"]).status === 0;
 const FLOOD = "yes 'a line of output that is long enough to fill some of the row 0123456789'";
@@ -87,7 +88,7 @@ describe.skipIf(!hasTmux)("respawnPaneHeld on a real server", () => {
   afterEach(() => {
     spawnSync("tmux", [...server(), "kill-server"], { env, timeout: 5_000 });
     try {
-      process.kill(Number(pid), "SIGKILL");
+      sendSignal(pid, "SIGKILL");
     } catch {
       // It has ended.
     }

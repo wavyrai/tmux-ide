@@ -16,6 +16,7 @@ import {
   tmuxAvailable,
   type PrivateFleet,
 } from "./installed-recovery-fixture.ts";
+import { sendSignal } from "../../../test-support/process-signal.ts";
 
 const HOOK_MARKER = "tmux-ide-interaction-v3";
 const MAX_RETAINED_BYTES = 9_269;
@@ -227,7 +228,7 @@ describe
       // Pause the daemon so nothing drains the batch while the burst lands;
       // the retained option is then a deterministic view of the hooks alone.
       const burstWhilePaused = (): { retained: string; burstMs: number } => {
-        process.kill(first.info.pid, "SIGSTOP");
+        sendSignal(first.info.pid, "SIGSTOP");
         try {
           const startedAt = Date.now();
           fleet.tmux("source-file", script);
@@ -235,7 +236,7 @@ describe
           fleet.tmux("send-keys", "-t", restoredPane, "-l", "z");
           return { retained: fleet.tmux("show-options", "-gv", option), burstMs };
         } finally {
-          process.kill(first.info.pid, "SIGCONT");
+          sendSignal(first.info.pid, "SIGCONT");
         }
       };
       const { retained, burstMs } = burstWhilePaused();

@@ -21,6 +21,7 @@ import { INTERNAL_SEND_OPERATION_OPTION } from "./tmux-interaction-options.ts";
 import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts";
 import { createPinnedWorkspaceTmuxAsyncRunner } from "./workspace-pane-creation.ts";
 import { WorkspaceRegistry } from "./workspace-registry.ts";
+import { sendSignal } from "../../test-support/process-signal.ts";
 
 /** Sends and reads on a private tmux that is slow, frozen or gone (#1119). */
 
@@ -56,8 +57,8 @@ describe.skipIf(!executable).sequential("sends and reads, live tmux", () => {
     const b = tmux("split-window", "-d", "-t", a, "-P", "-F", "#{pane_id}", "cat");
     tmux("set-option", "-p", "-t", a, "@tmux_ide_pane_id", "pane.a");
     tmux("set-option", "-p", "-t", b, "@tmux_ide_pane_id", "pane.b");
-    const freeze = () => process.kill(Number(pid), "SIGSTOP");
-    const thaw = () => process.kill(Number(pid), "SIGCONT");
+    const freeze = () => sendSignal(pid, "SIGSTOP");
+    const thaw = () => sendSignal(pid, "SIGCONT");
 
     const registry = new WorkspaceRegistry({
       dir: join(dir, "registry"),

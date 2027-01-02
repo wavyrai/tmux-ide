@@ -23,6 +23,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { endTestServer, testServer, type TestServer } from "../test-support/end-server.ts";
+import { sendSignal } from "../test-support/process-signal.ts";
 
 const CLI = fileURLToPath(new URL("../../../bin/cli.js", import.meta.url));
 
@@ -142,9 +143,9 @@ it.each(ways)(
   "stops when tmux is frozen: %s",
   (_name, args) => {
     const before = running();
-    process.kill(serverPid, "SIGSTOP");
+    sendSignal(serverPid, "SIGSTOP");
     const { status, output } = restore(...args());
-    process.kill(serverPid, "SIGCONT");
+    sendSignal(serverPid, "SIGCONT");
     expect(output).toContain("did not answer within 10 s");
     expect(output).toContain("Nothing was changed.");
     expect(status).toBe(1);
@@ -158,11 +159,11 @@ it.skipIf(process.platform !== "darwin").each(ways)(
   "stops when a frozen tmux refuses with the words of one that doesn't run: %s",
   async (_name, args) => {
     const before = running();
-    process.kill(serverPid, "SIGSTOP");
+    sendSignal(serverPid, "SIGSTOP");
     await fillQueue();
     const { status, output } = restore(...args());
     for (const client of waiting) client.destroy();
-    process.kill(serverPid, "SIGCONT");
+    sendSignal(serverPid, "SIGCONT");
     expect(output).toContain("(tmux) still has that socket");
     expect(output).toContain("Nothing was changed.");
     expect(status).toBe(1);
@@ -206,7 +207,7 @@ it.skipIf(process.platform !== "darwin")(
 it.skipIf(process.platform !== "darwin")(
   "says how to go on when it can't tell whether a server runs, and that works",
   async () => {
-    process.kill(serverPid, "SIGKILL");
+    sendSignal(serverPid, "SIGKILL");
     rmSync(socket);
     // Another tmux with a socket of the same name, relative to a folder that nobody can be sure of.
     const other = spawn("/bin/sh", ["-c", listener("tmux", [basename(socket)])]);
@@ -277,7 +278,7 @@ it.skipIf(process.platform !== "darwin")(
       // It was in the way all the time.
       process.kill(Number(readFileSync(pid, "utf8")), 0);
     } finally {
-      process.kill(Number(readFileSync(pid, "utf8")), "SIGKILL");
+      sendSignal(readFileSync(pid, "utf8"), "SIGKILL");
     }
   },
   90_000,
@@ -287,7 +288,7 @@ it.skipIf(process.platform !== "darwin")(
 it.skipIf(process.platform !== "darwin")(
   "isn't stopped by the sockets of other programs",
   async () => {
-    process.kill(serverPid, "SIGKILL");
+    sendSignal(serverPid, "SIGKILL");
     const odd = join(root, "elsewhere", "a\u200b\nb");
     const other = spawn("/bin/sh", ["-c", listener("other", [basename(socket), odd])]);
     try {
@@ -302,7 +303,7 @@ it.skipIf(process.platform !== "darwin")(
 );
 
 it("still rebuilds everything after the server was killed", () => {
-  process.kill(serverPid, "SIGKILL");
+  sendSignal(serverPid, "SIGKILL");
   const { status, output } = restore("--socket-path", socket);
   expect([status, output]).toEqual([0, expect.stringContaining('"gone"')]);
   expect(tmux("list-sessions", "-F", "#{session_name}").split("\n").sort()).toEqual([

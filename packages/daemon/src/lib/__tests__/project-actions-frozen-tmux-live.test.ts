@@ -19,6 +19,7 @@ import {
   WorkspaceRegistry,
   _setDefaultWorkspaceRegistryForTests,
 } from "../workspace-registry.ts";
+import { processId, sendSignal } from "../../../test-support/process-signal.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 const BUILT_CLI = fileURLToPath(new URL("../../../../../bin/cli.js", import.meta.url));
@@ -119,17 +120,17 @@ describe
 
     /** tmux goes on by itself after a while, or a daemon that waits for it would stop this test too. */
     const thawLater = () => {
-      const line = `sleep 40; kill -CONT ${serverPid}`;
+      const line = `sleep 40; kill -CONT ${processId(serverPid)}`;
       thaw = spawn("/bin/sh", ["-c", line], { stdio: "ignore", detached: true });
     };
     const freeze = () => {
       thawLater();
-      process.kill(serverPid, "SIGSTOP");
+      sendSignal(serverPid, "SIGSTOP");
     };
     const goOn = () => {
       if (thaw?.pid) process.kill(-thaw.pid, "SIGKILL");
       thaw = null;
-      if (serverPid) process.kill(serverPid, "SIGCONT");
+      if (serverPid) sendSignal(serverPid, "SIGCONT");
       for (const client of waiting.splice(0)) client.destroy();
     };
     /** Connects until the system refuses. On Linux the next client waits, on macOS it is refused. */

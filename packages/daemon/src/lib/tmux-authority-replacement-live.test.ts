@@ -8,6 +8,7 @@ import {
   createPinnedWorkspaceTmuxAsyncRunner,
 } from "./workspace-pane-creation.ts";
 import { createTmuxAuthorityReplacementProbe } from "./tmux-authority-replacement.ts";
+import { sendSignal } from "../../test-support/process-signal.ts";
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 
@@ -33,7 +34,7 @@ describe.skipIf(!hasTmux)("named tmux authority replacement", () => {
       const probe = createTmuxAuthorityReplacementProbe(authority, oldRun);
       const pid = Number(native(["display-message", "-p", "#{pid}"]));
       expect(await probe()).toBe(false);
-      process.kill(pid, "SIGUSR1");
+      sendSignal(pid, "SIGUSR1");
       await expect.poll(probe).toBe(true);
       expect(Number(native(["display-message", "-p", "#{pid}"]))).toBe(pid);
       expect(() => oldRun(["list-sessions"])).toThrow();
@@ -133,7 +134,7 @@ describe.skipIf(!hasTmux)("named tmux authority replacement", () => {
       expect(await probe()).toBe(false);
       native("new-session", "-d", "-s", "owned", "exec sleep 300");
       expect(await probe()).toBe(false);
-      process.kill(Number(native("display-message", "-p", "#{pid}")), "SIGUSR1");
+      sendSignal(native("display-message", "-p", "#{pid}"), "SIGUSR1");
       await expect.poll(probe).toBe(true);
     } finally {
       spawnSync(executablePath, ["-S", socket, "kill-server"], { stdio: "ignore", env });

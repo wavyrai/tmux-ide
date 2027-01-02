@@ -17,6 +17,7 @@ import { WebSocket } from "ws";
 import { CHAT_LANE_PATH, CHAT_LANE_SUBPROTOCOL } from "@tmux-ide/contracts";
 import { CLAUDE_CODE_HARNESS } from "../../chat/chat-service.ts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
+import { processId, sendSignal } from "../../../test-support/process-signal.ts";
 
 /**
  * #893 through the real daemon on a private tmux server: workspace.chat.create
@@ -169,7 +170,7 @@ describe.skipIf(!hasTmux).sequential("chat panes through the daemon, live tmux",
     handle = null;
     spawnSync(executablePath, ["-S", socketPath, "kill-server"], { stdio: "ignore" });
     for (const pid of agentPids()) {
-      if (alive(pid)) process.kill(pid, "SIGKILL");
+      if (alive(pid)) sendSignal(pid, "SIGKILL");
     }
     for (const [name, value] of Object.entries(previousEnvironment)) {
       if (value === undefined) delete process.env[name];
@@ -281,12 +282,12 @@ describe.skipIf(!hasTmux).sequential("chat panes through the daemon, live tmux",
     const body = async () =>
       (await (await createChat(operationId, ownerToken)).json()) as Record<string, unknown>;
     // tmux goes on by itself after a while, or a daemon that waits for it would stop this test too.
-    const thaw = spawn("/bin/sh", ["-c", `sleep 40; kill -CONT ${server}`], {
+    const thaw = spawn("/bin/sh", ["-c", `sleep 40; kill -CONT ${processId(server)}`], {
       stdio: "ignore",
       detached: true,
     });
     try {
-      process.kill(server, "SIGSTOP");
+      sendSignal(server, "SIGSTOP");
       let busy = true;
       const asked = body().finally(() => (busy = false));
       let longest = 0;
@@ -301,7 +302,7 @@ describe.skipIf(!hasTmux).sequential("chat panes through the daemon, live tmux",
       expect(await asked).toMatchObject({ ok: false, error: { code: "workspace_unavailable" } });
     } finally {
       process.kill(-thaw.pid!, "SIGKILL");
-      process.kill(server, "SIGCONT");
+      sendSignal(server, "SIGCONT");
     }
     const made = (await body()) as { ok: boolean; result: { chatId: string; pane: string } };
     expect(made.ok).toBe(true);

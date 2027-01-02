@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { endTestServer, testServer, type TestServer } from "../../test-support/end-server.ts";
+import { sendSignal } from "../../test-support/process-signal.ts";
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 const program = (name: string) =>
@@ -101,7 +102,7 @@ describe.skipIf(!hasTmux)("a synchronous tmux call with a time limit", () => {
 
   // macOS refuses a connection when the queue is full. Linux lets tmux wait in connect().
   async function freezeWithFullQueue() {
-    process.kill(pid, "SIGSTOP");
+    sendSignal(pid, "SIGSTOP");
     for (let refused = false; !refused && waiting.length <= 300; ) {
       const connection = createConnection(socket);
       refused = await new Promise<boolean>((resolve) => {

@@ -26,6 +26,7 @@ import {
   _setDefaultWorkspaceRegistryForTests,
 } from "../workspace-registry.ts";
 import { endTestServer, testServer, type TestServer } from "../../../test-support/end-server.ts";
+import { sendSignal } from "../../../test-support/process-signal.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 
@@ -152,7 +153,7 @@ describe
     }, 30_000);
 
     afterAll(async () => {
-      if (serverPid) process.kill(serverPid, "SIGCONT");
+      if (serverPid) sendSignal(serverPid, "SIGCONT");
       for (const client of waiting) client.destroy();
       await handle?.stop({ gracefulMs: 100 }).catch(() => undefined);
       for (const server of servers) await endTestServer(server);
@@ -168,7 +169,7 @@ describe
 
     it("keeps running and never lists no sessions", async () => {
       expect((await catalog()).status).toBe(200);
-      process.kill(serverPid, "SIGSTOP");
+      sendSignal(serverPid, "SIGSTOP");
       try {
         // The check of the session may start late, and gives tmux 5 s.
         await pause(14_000);
@@ -183,7 +184,7 @@ describe
         // Long enough for a whole check of the session that is refused, too.
         await pause(8_000);
       } finally {
-        process.kill(serverPid, "SIGCONT");
+        sendSignal(serverPid, "SIGCONT");
         for (const client of waiting) client.destroy();
       }
       await vi.waitFor(
@@ -260,7 +261,7 @@ describe
         expect(socket.frames[0]).toMatchObject({ type: "hello", sessions: [] });
       };
       const limit = Math.min(900, Math.max(300, 5 * healthy.at(-1)!));
-      process.kill(serverPid, "SIGSTOP");
+      sendSignal(serverPid, "SIGSTOP");
       try {
         const room = await othersWhile(
           Promise.all([
@@ -277,7 +278,7 @@ describe
           expect(waited.at(-1)).toBeLessThan(limit);
         }
       } finally {
-        process.kill(serverPid, "SIGCONT");
+        sendSignal(serverPid, "SIGCONT");
         for (const client of waiting) client.destroy();
         for (const socket of sockets) socket.terminate();
       }
@@ -314,14 +315,14 @@ describe
         const { processes } = await tmuxProcesses.during(async () => {
           subscribe("http.server.request.start", onRequest);
           // Frozen until all ten wait, so that it doesn't matter how fast tmux or this machine is.
-          process.kill(serverPid, "SIGSTOP");
+          sendSignal(serverPid, "SIGSTOP");
           let answers: Promise<Response[]>;
           try {
             answers = Promise.all(Array.from({ length: 10 }, () => get(path)));
             await vi.waitFor(() => expect(arrived).toBe(10), { timeout: 3_000 });
             await pause(200);
           } finally {
-            process.kill(serverPid, "SIGCONT");
+            sendSignal(serverPid, "SIGCONT");
             unsubscribe("http.server.request.start", onRequest);
           }
           expect((await answers).map(({ status }) => status)).toEqual(Array(10).fill(200));
@@ -366,7 +367,7 @@ describe
       const registry = getDefaultWorkspaceRegistry();
       if (!registry.has("asked"))
         registry.add({ name: "asked", sessionName: "two", projectDir: root });
-      process.kill(serverPid, "SIGSTOP");
+      sendSignal(serverPid, "SIGSTOP");
       try {
         await fill();
         const asked = [
@@ -432,7 +433,7 @@ describe
         // The daemon gives tmux 5 s to take back its hooks. It was 33 s: 5.5 s for each of six calls.
         expect(stopped - began).toBeLessThan(10_000);
       } finally {
-        process.kill(serverPid, "SIGCONT");
+        sendSignal(serverPid, "SIGCONT");
         for (const client of waiting) client.destroy();
       }
     });

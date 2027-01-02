@@ -20,6 +20,7 @@ import { DAEMON_WIRE_PROTOCOL_VERSION } from "@tmux-ide/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { checkoutBundle, LIVE_TMUX_CHOICE } from "../../../test-support/live-tmux.ts";
 import { APP_HOST_SESSION, hostedPutAwayBindingState, hostSetupArgvs } from "./hosted.ts";
+import { processId, sendSignal } from "../../../test-support/process-signal.ts";
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 const hasBun = spawnSync("bun", ["--version"], { stdio: "ignore" }).status === 0;
@@ -129,7 +130,7 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
   /** Let a stopped server go on, without the connections that waited for it. */
   function wake() {
     for (const socket of waiting.splice(0)) socket.destroy();
-    if (frozen !== null) process.kill(frozen, "SIGCONT");
+    if (frozen !== null) sendSignal(frozen, "SIGCONT");
     frozen = null;
   }
 
@@ -223,7 +224,7 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
 
   /** Pause the server and fill its queue, so that it refuses connections. */
   async function makeRefuse(pid: number, socket: string) {
-    process.kill(pid, "SIGSTOP");
+    sendSignal(pid, "SIGSTOP");
     frozen = pid;
     let refused = false;
     while (!refused && waiting.length <= 128) {
@@ -274,7 +275,7 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
   it("starts a server when the one that answered ends right before new-session", async () => {
     const pid = serverPid();
     const run = await justBefore("new-session", async () => {
-      process.kill(pid, "SIGKILL");
+      sendSignal(pid, "SIGKILL");
       await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
     });
     await opensAndLeaves(run);
@@ -293,7 +294,7 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
       });
       tmux("new-session", "-d", "-s", "work", "cat");
       const pid = serverPid();
-      process.kill(pid, "SIGKILL");
+      sendSignal(pid, "SIGKILL");
       await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
       const beside = ["-S", join(env.TMUX_TMPDIR, "beside")];
       tmux(...beside, "new-session", "-d", "cat");
@@ -358,7 +359,7 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
 
   it("stops, and starts nothing, when a paused server doesn't answer", async () => {
     const pid = serverPid();
-    process.kill(pid, "SIGSTOP");
+    sendSignal(pid, "SIGSTOP");
     frozen = pid;
     const run = launch();
     await stops(run);
@@ -370,7 +371,7 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
 
   it("starts as usual on the socket file that a crashed server left", async () => {
     const [pid, socket] = [serverPid(), socketPath()];
-    process.kill(pid, "SIGKILL");
+    sendSignal(pid, "SIGKILL");
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
     expect(existsSync(socket)).toBe(true);
     await opensAndLeaves(launch());
@@ -494,7 +495,7 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
   withOurs("goes on with ours when the server ends right before new-session", async () => {
     installOurs();
     const calls = recordCalls(
-      `case " $* " in *" new-session "*) kill -9 ${serverPid()}; sleep 0.3;; esac`,
+      `case " $* " in *" new-session "*) kill -9 ${processId(serverPid())}; sleep 0.3;; esac`,
     );
     await opensAndLeaves(launch());
     expect(calls()).toEqual(["has-session", "new-session", "list-sessions"]);

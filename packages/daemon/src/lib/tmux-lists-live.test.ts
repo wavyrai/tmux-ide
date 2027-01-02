@@ -14,6 +14,7 @@ import { listTeamProjects } from "../tui/team/projects.ts";
 import { listTeamSessions } from "../tui/team/sessions.ts";
 import { waitForAgentStatus } from "../tui/team/wait.ts";
 import { WorkspaceRegistry } from "./workspace-registry.ts";
+import { sendSignal } from "../../test-support/process-signal.ts";
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 
@@ -44,7 +45,7 @@ describe.skipIf(!hasTmux).sequential("a list of sessions", () => {
     vi.spyOn(console, "log").mockImplementation((text) => void printed.push(String(text)));
   });
   afterEach(() => {
-    if (paused) process.kill(paused, "SIGCONT");
+    if (paused) sendSignal(paused, "SIGCONT");
     paused = 0;
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
@@ -91,7 +92,7 @@ describe.skipIf(!hasTmux).sequential("a list of sessions", () => {
         await expect((async () => list())()).rejects.toThrow("Permission denied");
         chmodSync(join(root, "one"), 0o700);
       }
-      process.kill(pid, "SIGSTOP");
+      sendSignal(pid, "SIGSTOP");
       paused = pid;
       await expect((async () => list())()).rejects.toMatchObject({ code: "TMUX_TIMEOUT" });
       expect(printed).toEqual([]);

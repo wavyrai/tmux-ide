@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HOLD_SESSION } from "./restore-server.ts";
 import { endTestServer, testServer, type TestServer } from "../test-support/end-server.ts";
+import { sendSignal } from "../test-support/process-signal.ts";
 
 const CLI = fileURLToPath(new URL("../../../bin/cli.js", import.meta.url));
 const REAL = execFileSync("/bin/sh", ["-c", "command -v tmux"], { encoding: "utf8" }).trim();
@@ -154,7 +155,7 @@ for (const [target, args] of TARGETS)
       const client = stopsBefore(words, arrives);
       expectStopped(restore(client, args()), step);
 
-      process.kill(pids[0]!, "SIGCONT");
+      sendSignal(pids[0], "SIGCONT");
       const made = () => tmux("list-sessions", "-F", "#{session_name}").split("\n").sort();
       if (step !== "new-session" || arrives)
         await vi.waitFor(() => expect(made()).toEqual(["gone", "work"]), { timeout: 20_000 });
@@ -190,7 +191,7 @@ it("stops when a project's session gets no answer, and says how to build that on
   expectStopped(first, "split-window");
   expect(first.output).toContain("run this first: tmux-ide stop gone");
 
-  process.kill(pids[0]!, "SIGCONT");
+  sendSignal(pids[0], "SIGCONT");
   const panes = () => shape().filter((line) => line.startsWith("gone ")).length;
   await vi.waitFor(() => expect(panes()).toBeGreaterThan(0), { timeout: 20_000 });
   expect(panes()).toBeLessThan(3);
@@ -241,7 +242,7 @@ for (const [where, words, arrives, all] of [
     const args = ["--run-commands"];
     const client = stopsBefore(words, arrives);
     const first = restore(client, args);
-    process.kill(pids[0]!, "SIGCONT");
+    sendSignal(pids[0], "SIGCONT");
     // What was typed has ended by now, so the panes look unused.
     await new Promise((resolve) => setTimeout(resolve, 2_000));
 
@@ -276,7 +277,7 @@ it("leaves a session alone that came back with a problem, and what was made in i
 it("says in a dry run what it would build again, and leaves it there", async () => {
   const client = stopsBefore("new-window", false);
   expectStopped(restore(client, []), "new-window");
-  process.kill(pids[0]!, "SIGCONT");
+  sendSignal(pids[0], "SIGCONT");
   const before = tmux("list-panes", "-a", "-F", "#{pane_id}");
   const dry = restore(client, ["--dry-run", "--json"]);
   expect(JSON.parse(dry.output)).toMatchObject({ restored: ["gone"], skipped: ["work"] });
@@ -293,7 +294,7 @@ it("builds only the second session of a group again, not the first with its comm
   // The look at the windows of the new session: it has only its first mark.
   const client = stopsBefore("list-windows -t =view:", false);
   expectStopped(restore(client, args), "list-windows");
-  process.kill(pids[0]!, "SIGCONT");
+  sendSignal(pids[0], "SIGCONT");
   await vi.waitFor(() => expect(ran()).toEqual(RAN), { timeout: 20_000 });
   const ids = () => tmux("list-sessions", "-F", "#{session_name} #{session_id}").split("\n");
   const first = ids().find((line) => line.startsWith("gone "));
@@ -317,7 +318,7 @@ it("runs no command twice when the first session of a group ended after the seco
   const args = ["--run-commands"];
   const client = stopsBefore("list-windows -t =view:", false);
   expectStopped(restore(client, args), "list-windows");
-  process.kill(pids[0]!, "SIGCONT");
+  sendSignal(pids[0], "SIGCONT");
   await vi.waitFor(() => expect(ran()).toEqual(RAN), { timeout: 20_000 });
   tmux("kill-session", "-t", "=gone:");
   // What was typed has ended by now, so the panes look unused.
@@ -353,7 +354,7 @@ it.each([["done"], ["partial"]])(
     // "gone" is first in the snapshot, and now joins the windows of "view".
     const client = stopsBefore("list-windows -t =gone:", false);
     expectStopped(restore(client, args), "list-windows");
-    process.kill(pids[0]!, "SIGCONT");
+    sendSignal(pids[0], "SIGCONT");
     if (joined === "partial") {
       const mark = tmux("show-options", "-qv", "-t", "=gone:", "@tmux_ide_restore");
       const partial = mark.replace(/:.*/u, ":partial");
@@ -377,7 +378,7 @@ it("makes no session twice when it runs again before tmux did the last step", ()
   const silent = restore(client, ["--socket-path", socket]);
   expect(silent.output).toContain("Nothing was changed.");
   expect(silent.status).toBe(1);
-  process.kill(pids[0]!, "SIGCONT");
+  sendSignal(pids[0], "SIGCONT");
   const again = restore(client, ["--socket-path", socket]);
   expect([again.status, again.output]).toEqual([0, expect.any(String)]);
   expect(shape()).toEqual(REBUILT);
@@ -390,7 +391,7 @@ it("starts one server, also when it stops before its hidden session ends", async
   const first = restore(client, args);
   watch(Number(execFileSync("/bin/cat", [join(root, "stopped")], { encoding: "utf8" })));
   expectStopped(first, "kill-session");
-  process.kill(pids[1]!, "SIGCONT");
+  sendSignal(pids[1], "SIGCONT");
   await vi.waitFor(() => expect(shape()).toEqual(REBUILT), { timeout: 20_000 });
   const panes = tmux("list-panes", "-a", "-F", "#{pane_id}");
   const again = restore(client, args);
