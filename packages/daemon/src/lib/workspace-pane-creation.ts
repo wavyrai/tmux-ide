@@ -80,6 +80,14 @@ export type WorkspacePaneCreationErrorCode =
   | "pane_cleanup_unproven"
   | "pane_resource_changed";
 
+const NO_ROOM = "no_room";
+/** tmux's own refusal of a split, before it makes anything. */
+const noRoom = (error: unknown): boolean =>
+  error instanceof TmuxError &&
+  /no space for (?:a )?new pane/u.test(
+    `${error.message}\n${String((error.cause as { stderr?: unknown } | undefined)?.stderr ?? "")}`,
+  );
+
 const ERROR_MESSAGES: Readonly<Record<WorkspacePaneCreationErrorCode, string>> = {
   daemon_instance_mismatch: "The daemon generation changed before the pane was created.",
   workspace_not_found: "The requested workspace is not registered.",
@@ -106,7 +114,11 @@ export class WorkspacePaneCreationError extends Error {
     cause?: unknown,
   ) {
     super(
-      cause instanceof TmuxNotAnsweringError ? cause.message : ERROR_MESSAGES[code],
+      cause instanceof TmuxNotAnsweringError
+        ? cause.message
+        : context.reason === NO_ROOM
+          ? "There is no room for another pane there. Nothing was made."
+          : ERROR_MESSAGES[code],
       cause === undefined ? undefined : { cause },
     );
     this.name = "WorkspacePaneCreationError";
@@ -1005,6 +1017,16 @@ export class WorkspacePaneCreationAuthority {
           );
           if (!runtime) {
             if (this.#io.creationFailureCannotHaveMutated(error)) throw error;
+            if (noRoom(error))
+              throw new WorkspacePaneCreationError(
+                "pane_creation_failed",
+                {
+                  operationId: request.operationId,
+                  workspaceName: workspace.name,
+                  reason: NO_ROOM,
+                },
+                error,
+              );
             throw new WorkspacePaneCreationError(
               "pane_cleanup_unproven",
               { operationId: request.operationId, workspaceName: workspace.name },

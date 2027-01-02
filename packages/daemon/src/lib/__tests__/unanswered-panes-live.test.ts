@@ -467,6 +467,17 @@ describe.skipIf(!executable)("tmux that stops answering", { timeout: 120_000 }, 
     expect(option("%4", "@ide_type")).toBe("shell");
   });
 
+  it("says that there is no room for a split, and makes nothing", async () => {
+    tmux("resize-window", "-t", "%1", "-x", "2", "-y", "3");
+    const before = listed();
+    const [authority, operation] = [panes(), randomUUID()];
+    await expect(create(authority, "split", operation)).rejects.toMatchObject({
+      code: "pane_creation_failed",
+      message: "There is no room for another pane there. Nothing was made.",
+    });
+    expect(newPanes(before)).toEqual([]);
+  });
+
   it.each(["pane", "agent"])("keeps a %s when a hook gives its window a name", async (what) => {
     tmux("set-hook", "-g", "after-new-window", "rename-window hooked");
     const before = listed();
