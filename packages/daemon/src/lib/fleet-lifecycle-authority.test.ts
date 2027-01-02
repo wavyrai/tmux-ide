@@ -657,7 +657,13 @@ describe("FleetLifecycleAuthority", () => {
       cwd,
       "env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' claude",
       ...[";", "set-option", "-p", "@tmux_ide_creation_id", OPERATION],
-      ...[";", "set-option", "-p", "@tmux_ide_unfinished", expect.stringMatching(/^\w{32}$/u)],
+      ...[
+        ";",
+        "set-option",
+        "-p",
+        "@tmux_ide_unfinished",
+        expect.stringMatching(/^\w{32}\.\d{13}$/u),
+      ],
       ...[";", "set-option", "-p", "@tmux_ide_pane_id", `pane.agent.${OPERATION}`],
     ]);
     expect(calls).toContainEqual(["set-environment", "-r", "-t", "=demo:", "NO_COLOR"]);
@@ -904,7 +910,9 @@ describe("FleetLifecycleAuthority", () => {
       "-e",
       "COLORFGBG=15;0",
       "-e",
-      expect.stringMatching(new RegExp(`^TMUX_IDE_AGENT_REQUEST=${OPERATION}/\\w{32}$`, "u")),
+      expect.stringMatching(
+        new RegExp(`^TMUX_IDE_AGENT_REQUEST=${OPERATION}/\\w{32}\\.\\d{13}$`, "u"),
+      ),
       "-s",
       expect.stringMatching(/^review-[0-9a-f]{20}$/u),
       "-c",

@@ -62,6 +62,12 @@ export function sessionTmuxRun(run: AsyncRunner, signal?: AbortSignal): SessionT
   };
 }
 
+/** tmux's own words about a command that it turned down. */
+export const saidByTmux = (error: unknown): string =>
+  error instanceof TmuxError
+    ? `${error.message}\n${String((error.cause as { stderr?: unknown } | undefined)?.stderr ?? "")}`
+    : "";
+
 /** Whether tmux gave no answer: the time ran out, or nobody took the question. */
 export const tmuxUnanswered = (error: unknown): boolean =>
   error instanceof TmuxReadStopped ||

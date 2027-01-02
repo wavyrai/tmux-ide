@@ -37,6 +37,8 @@ import {
 import { respawnPaneHeld } from "./respawn-pane-held.ts";
 import {
   askedFor,
+  madeJustNow,
+  unfinishedMark,
   CREATION_OPTION,
   markCommands,
   markCurrent,
@@ -45,6 +47,7 @@ import {
 } from "./pane-request-marks.ts";
 import { tmuxCommandLine } from "./tmux-command-line.ts";
 import {
+  saidByTmux,
   TmuxNotAnsweringError,
   TmuxOutcomeUnknownError,
   TmuxSessionUnknownError,
@@ -72,7 +75,7 @@ const FOLDER_CODE_LENGTH = 20;
 const CREATED_BY = "TMUX_IDE_SESSION_REQUEST";
 /**
  * In the environment of a session made for an agent, until its pane has the
- * marks of `pane-request-marks.ts`: the operation, and what was asked for.
+ * marks of `pane-request-marks.ts`: the operation, and what was asked for and when.
  */
 const AGENT_FOR = "TMUX_IDE_AGENT_REQUEST";
 /** What the system says of a folder that is gone, closed off or no folder. */
@@ -90,8 +93,8 @@ interface AgentPane {
   readonly sessionId: string;
   readonly paneId: string;
   readonly creationId: string;
-  /** All its marks are there. */
-  readonly finished: boolean;
+  /** Empty once all its marks are there. */
+  readonly unfinished: string;
 }
 /** What an action does to the pane of one agent. False means that the pane has gone. */
 interface AgentChange {
@@ -129,7 +132,7 @@ export class FleetLifecycleAuthority {
   readonly #ensureChromeUpdater: boolean;
   readonly #readFleet: () => Promise<FleetSessionFacts[] | null>;
   readonly #operations = new Map<string, { fingerprint: string; result: unknown }>();
-  /** The agents that nobody knows of whether they were made: what was asked for, and by which operation. */
+  /** The agents that nobody knows of whether they were made: by which operation, and its mark. */
   readonly #unknownAgents = new Map<string, string>();
   #tail: Promise<void> = Promise.resolve();
 
@@ -531,7 +534,7 @@ export class FleetLifecycleAuthority {
     let paneFacts: FleetPaneFacts | undefined;
     let workspaceName: string;
     try {
-      if (!pane.finished) await this.#finishAgent(run, pane, asked, input);
+      if (pane.unfinished) await this.#finishAgent(run, pane, input);
       after = await this.#requireFleet();
       const semanticPaneId = agentPaneId(pane.creationId);
       for (const session of after) {
@@ -557,7 +560,7 @@ export class FleetLifecycleAuthority {
         error instanceof FleetLifecycleAuthorityError && error.code === "fleet_unavailable";
       if (tmuxUnanswered(error) || unavailable) {
         // It stays: the next request for the same agent finds it and finishes it.
-        this.#agentUnknown(asked, pane.creationId);
+        this.#agentUnknown(pane);
         throw new TmuxOutcomeUnknownError(error, "the agent was started");
       }
       // What was there before this request isn't closed.
@@ -565,8 +568,7 @@ export class FleetLifecycleAuthority {
       throw error;
     }
     // Only a request that was answered before is a replay: nobody hears of that again.
-    const answered = found?.finished && this.#unknownAgents.get(asked) !== pane.creationId;
-    this.#unknownAgents.delete(asked);
+    const answered = !this.#unknownAgents.delete(pane.creationId) && found?.unfinished === "";
     const result: FleetAgentProvisionResult = {
       operationId,
       daemonInstanceId: this.#daemonInstanceId,
@@ -591,12 +593,12 @@ export class FleetLifecycleAuthority {
     asked: string,
     harness: string,
   ): Promise<AgentPane | null> {
-    const unknown = this.#unknownAgents.get(asked);
-    const made = [operationId, ...(unknown ? [unknown] : [])];
+    const unknown = [...this.#unknownAgents].filter(([, mark]) => madeJustNow(mark, asked));
+    const made = [operationId, ...unknown.map(([id]) => id)];
     const wanted = [
       ...made.map((id) => `#{==:#{${CREATION_OPTION}},${id}}`),
-      `#{==:#{${UNFINISHED_OPTION}},${asked}}`,
-      `#{m:*/${asked},#{${AGENT_FOR}}}`,
+      `#{m:${asked}.*,#{${UNFINISHED_OPTION}}}`,
+      `#{m:*/${asked}.*,#{${AGENT_FOR}}}`,
     ].reduceRight((rest, condition) => `#{||:${condition},${rest}}`);
     const listing = await run([
       "-u",
@@ -630,8 +632,7 @@ export class FleetLifecycleAuthority {
           [creationId = "", madeFor = ""] = session!.split("/");
       }
       const byRequest = creationId === operationId;
-      if (!byRequest && creationId !== unknown && madeFor !== asked) continue;
-      if (!creationId) continue;
+      if (!creationId || (!made.includes(creationId) && !madeJustNow(madeFor, asked))) continue;
       const changed =
         (semanticId && semanticId !== agentPaneId(creationId)) || (hint && hint !== harness);
       if (byRequest && changed)
@@ -640,7 +641,7 @@ export class FleetLifecycleAuthority {
           "The agent of this request was changed since it was made.",
         );
       if (changed || (dead === "1" && !byRequest)) continue;
-      const pane = { sessionId, paneId: paneId!, creationId, finished: !madeFor };
+      const pane = { sessionId, paneId: paneId!, creationId, unfinished: madeFor };
       if (byRequest) return pane;
       same ??= pane;
     }
@@ -656,6 +657,7 @@ export class FleetLifecycleAuthority {
   ): Promise<AgentPane> {
     const made = ["-P", "-F", "#{session_id}\t#{pane_id}"];
     const command = truecolorShellCommand(input.command);
+    const unfinished = unfinishedMark(asked);
     let output: string;
     let begun = false;
     const start = (args: readonly string[]) => {
@@ -667,17 +669,14 @@ export class FleetLifecycleAuthority {
         const cwd = await this.#canonicalDir(input.target.cwd);
         const { sessionName } = this.#sessionIdentity(input.target.displayName, cwd);
         if (this.#registry.list().some((workspace) => workspace.sessionName === sessionName))
-          throw new FleetLifecycleAuthorityError(
-            "workspace_conflict",
-            "The requested session already exists.",
-          );
+          throw this.#sessionExists();
         output = await start([
           "new-session",
           "-d",
           ...made,
           ...TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
           "-e",
-          `${AGENT_FOR}=${operationId}/${asked}`,
+          `${AGENT_FOR}=${operationId}/${unfinished}`,
           "-s",
           sessionName,
           "-c",
@@ -723,13 +722,14 @@ export class FleetLifecycleAuthority {
           "-c",
           cwd,
           command,
-          ...markCurrent({ creationId: operationId, asked, semanticPaneId }),
+          ...markCurrent({ creationId: operationId, unfinished, semanticPaneId }),
         ]);
       }
     } catch (error) {
       // Once tmux makes it, its mark says what it is for: nothing to remember here.
       if (begun && error instanceof TmuxReadStopped)
         throw new TmuxOutcomeUnknownError(error, "the agent was started");
+      if (begun && /duplicate session/u.test(saidByTmux(error))) throw this.#sessionExists();
       throw tmuxUnanswered(error) ? this.#notAnswering(error) : error;
     }
     const [sessionId = "", paneId = ""] = output.trim().split("\t");
@@ -738,19 +738,18 @@ export class FleetLifecycleAuthority {
         "spawn_failed",
         "tmux did not return a pane identity.",
       );
-    return { sessionId, paneId, creationId: operationId, finished: false };
+    return { sessionId, paneId, creationId: operationId, unfinished };
   }
 
   /** Each of these commands can run twice. The mark that it isn't finished goes last. */
   async #finishAgent(
     run: Run,
-    { sessionId, paneId, creationId }: AgentPane,
-    asked: string,
+    { sessionId, paneId, creationId, unfinished }: AgentPane,
     input: FleetAgentProvisionArguments,
   ): Promise<void> {
     const session = exactId(sessionId);
     const pane = ["set-option", "-p", "-t", paneId];
-    const marks = { creationId, asked, semanticPaneId: agentPaneId(creationId) };
+    const marks = { creationId, unfinished, semanticPaneId: agentPaneId(creationId) };
     const fresh = input.target.kind === "new-session";
     const marked = [
       ...markCommands(marks, paneId),
@@ -776,14 +775,23 @@ export class FleetLifecycleAuthority {
       await run(command);
   }
 
-  #agentUnknown(asked: string, creationId: string): void {
-    this.#unknownAgents.delete(asked);
-    this.#unknownAgents.set(asked, creationId);
+  #agentUnknown({ creationId, unfinished }: AgentPane): void {
+    const mark = unfinished || (this.#unknownAgents.get(creationId) ?? "");
+    this.#unknownAgents.delete(creationId);
+    this.#unknownAgents.set(creationId, mark);
     for (const oldest of this.#unknownAgents.keys()) {
       if (this.#unknownAgents.size <= MAX_REPLAY_OPERATIONS) break;
       this.#unknownAgents.delete(oldest);
     }
   }
+
+  #sessionExists(): FleetLifecycleAuthorityError {
+    return new FleetLifecycleAuthorityError(
+      "workspace_conflict",
+      "The requested session already exists.",
+    );
+  }
+
   #notAnswering(error: unknown): TmuxNotAnsweringError {
     return error instanceof TmuxNotAnsweringError ? error : new TmuxNotAnsweringError(error);
   }

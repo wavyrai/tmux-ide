@@ -442,7 +442,8 @@ exec '${executable}' "$@"
           const [before, count, first] = [all(), made(), await body()];
           writeFileSync(file, "");
           thawLater();
-          const answer = await besideOthers(post(path, first));
+          const operation = randomUUID();
+          const answer = await besideOthers(post(path, first, operation));
           expect(answer.body).toMatchObject({
             ok: false,
             error: {
@@ -459,7 +460,9 @@ exec '${executable}' "$@"
             expect(added()).toHaveLength(1);
             return added();
           });
-          const again = await post(path, await body());
+          // Another request gets an agent, but a terminal only its own.
+          const next = path.endsWith("provision") ? randomUUID() : operation;
+          const again = await post(path, await body(), next);
           expect(again.body).toMatchObject({ ok: true, result: { outcome: "created" } });
           expect(added()).toEqual(left);
           expect(made()).toBe(count + 1);

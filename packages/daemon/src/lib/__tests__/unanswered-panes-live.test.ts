@@ -157,7 +157,17 @@ describe.skipIf(!executable)("tmux that stops answering", { timeout: 120_000 }, 
       },
     ]),
   ];
+  const agentMakers = makers.filter(([what]) => what === "agent");
   const newPanes = (before: readonly string[]) => listed().filter((pane) => !before.includes(pane));
+  /** Everything about a pane that a later request could change. */
+  const looks = (pane: string) =>
+    tmux(
+      "display-message",
+      "-p",
+      "-t",
+      pane,
+      "#{pane_pid} #{pane_title} #{?automatic-rename,,#{window_name}}",
+    ) + tmux("show-options", "-p", "-t", pane);
   const close = (before: readonly string[]) => {
     for (const pane of newPanes(before)) tmux("kill-pane", "-t", pane);
     for (const { name } of registry.list()) if (name !== "work") registry.remove(name);
@@ -189,8 +199,13 @@ describe.skipIf(!executable)("tmux that stops answering", { timeout: 120_000 }, 
         if (!begun) expect(newPanes(before), where).toEqual([]);
         silentAt = 0;
         // The same request again, or the next click.
+        const left = newPanes(before);
+        const theirs = left.map(looks);
         const again = await ask(kind, same ? operation : undefined);
-        const [pane, ...more] = newPanes(before);
+        // Somebody can be at work in a terminal by now: only its own request gets it.
+        const stays = what === "pane" && !same ? left : [];
+        expect(stays.map(looks), where).toEqual(stays.length ? theirs : []);
+        const [pane, ...more] = newPanes(before).filter((item) => !stays.includes(item));
         expect(more, where).toEqual([]);
         expect(option(pane!, "@tmux_ide_unfinished"), where).toBe("");
         expect(option(pane!, "@tmux_ide_pane_id"), where).toMatch(/^pane\./u);
@@ -202,7 +217,7 @@ describe.skipIf(!executable)("tmux that stops answering", { timeout: 120_000 }, 
         // One more request for the same is for one more. A session has its name only once.
         if (kind !== "session") {
           await ask(kind);
-          expect(newPanes(before), where).toHaveLength(2);
+          expect(newPanes(before), where).toHaveLength(stays.length + 2);
         }
         close(before);
       }
@@ -220,18 +235,62 @@ describe.skipIf(!executable)("tmux that stops answering", { timeout: 120_000 }, 
     },
   );
 
-  it.each(makers)("finishes one that an older daemon left, %s (%s)", async (_, kind, maker) => {
-    const before = listed();
-    await maker()(kind);
-    const commands = asked;
-    close(before);
-    // Somewhere after it was made.
-    [silentAt, asked] = [commands - 3, 0];
-    await expect(maker()(kind)).rejects.toThrow("nobody knows whether the");
-    silentAt = 0;
-    const [left] = newPanes(before);
-    await maker()(kind);
-    expect(newPanes(before)).toEqual([left]);
+  it.each(agentMakers)(
+    "finishes one that an older daemon left, %s (%s)",
+    async (_, kind, maker) => {
+      const before = listed();
+      await maker()(kind);
+      const commands = asked;
+      close(before);
+      // Somewhere after it was made.
+      [silentAt, asked] = [commands - 3, 0];
+      await expect(maker()(kind)).rejects.toThrow("nobody knows whether the");
+      silentAt = 0;
+      const [left] = newPanes(before);
+      await maker()(kind);
+      expect(newPanes(before)).toEqual([left]);
+    },
+  );
+
+  it.each(makers)("leaves one alone that isn't of just now, %s (%s)", async (what, kind, maker) => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now");
+    try {
+      // The time of the mark, of the next request, and whether that gets the pane.
+      for (const [made, next, gets] of [
+        [now, now + 119_000, what === "agent"],
+        [now, now + 121_000, false],
+        [now + 5_000, now, false],
+        [null, now, false],
+      ] as const)
+        // Without a restart the daemon itself still knows the time.
+        for (const restarted of made === null ? [true] : [false, true]) {
+          clock.mockReturnValue(made ?? now);
+          const ask = maker();
+          const { pane, before, operation } = await unfinished(ask, kind);
+          if (made === null) {
+            const mark = option(pane, "@tmux_ide_unfinished").split(".")[0]!;
+            tmux("set-option", "-p", "-t", pane, "@tmux_ide_unfinished", mark);
+          }
+          const session = tmux("display-message", "-p", "-t", pane, "#{session_id}");
+          if (kind === "session" && !gets) tmux("rename-session", "-t", session, "old");
+          clock.mockReturnValue(next);
+          const was = looks(pane);
+          await (restarted ? maker() : ask)(kind);
+          expect(newPanes(before)).toHaveLength(gets ? 1 : 2);
+          if (!gets) {
+            expect(looks(pane)).toBe(was);
+            // Its own request still does, however late.
+            const both = newPanes(before);
+            await maker()(kind, operation);
+            expect(newPanes(before)).toEqual(both);
+            expect(option(pane, "@tmux_ide_unfinished")).toBe("");
+          }
+          close(before);
+        }
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it.each(makers)("leaves one alone that a person changed, %s (%s)", async (what, kind, maker) => {
@@ -262,6 +321,105 @@ describe.skipIf(!executable)("tmux that stops answering", { timeout: 120_000 }, 
     expect(now).toHaveLength(2);
     expect(now).toContain(theirs);
     expect(option(theirs!, "@tmux_ide_pane_id")).toBe("pane.theirs");
+  });
+
+  it.each(agentMakers)("counts the time from when it was made, %s (%s)", async (_, kind, maker) => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const ask = maker();
+      const { pane, before } = await unfinished(ask, kind);
+      clock.mockReturnValue(now + 100_000);
+      // The next one finds it, and doesn't finish it either.
+      await unfinished((...args) => ask(...args), kind).catch(() => undefined);
+      fails = null;
+      expect(newPanes(before)).toEqual([pane]);
+      if (kind === "session")
+        tmux(
+          ...["rename-session", "-t", tmux("display-message", "-p", "-t", pane, "#{session_id}")],
+          "old",
+        );
+      clock.mockReturnValue(now + 121_000);
+      await ask(kind);
+      expect(newPanes(before)).toHaveLength(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("gives an agent of the pane route to a new request too, for two minutes", async () => {
+    const before = listed();
+    const maker = () => {
+      const authority = new WorkspacePaneCreationAuthority({
+        ...{ daemonInstanceId: GENERATION, registry },
+        io: {
+          runTmux: run,
+          resolveHarness: async () => ({
+            ...{ id: "claude", label: "Claude", command: ["claude"], environment: {} },
+          }),
+        },
+      });
+      return () =>
+        authority.create({
+          ...{ operationId: randomUUID(), expectedDaemonInstanceId: GENERATION },
+          intent: {
+            kind: "agent",
+            workspaceName: "work",
+            harnessProfileId: "claude",
+            role: "implementer",
+          },
+        });
+    };
+    await maker()();
+    const commands = asked;
+    close(before);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now");
+    try {
+      for (const [later, count] of [
+        [119_000, 1],
+        [121_000, 2],
+      ] as const)
+        for (let back = 0; back < 12; back += 1) {
+          clock.mockReturnValue(now);
+          const ask = maker();
+          [silentAt, asked, sent] = [commands - back, 0, []];
+          await expect(ask()).rejects.toMatchObject({ code: "workspace_unavailable" });
+          silentAt = 0;
+          const where = `${later} ${sent.at(-1)!.join(" ").slice(0, 120)}`;
+          expect(newPanes(before), where).toHaveLength(1);
+          if (back % 2) {
+            // The next one doesn't finish it either. That makes it no younger.
+            clock.mockReturnValue(now + 100_000);
+            const tag = (line: string) => line.includes(" @agent_hint ");
+            fails = { code: "TMUX_UNAVAILABLE", when: tag };
+            await ask().catch(() => undefined);
+            fails = null;
+            expect(newPanes(before), where).toHaveLength(1);
+          }
+          clock.mockReturnValue(now + later);
+          await expect(ask(), where).resolves.toMatchObject({ outcome: "created" });
+          expect(newPanes(before), where).toHaveLength(count);
+          close(before);
+        }
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("leaves an older agent alone whose session still has the name", async () => {
+    const { pane, before } = await unfinished((...args) => provision(agents(), ...args), "session");
+    const was = looks(pane);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 121_000);
+    try {
+      await expect(provision(agents(), "session")).rejects.toMatchObject({
+        code: "workspace_conflict",
+      });
+    } finally {
+      clock.mockRestore();
+    }
+    expect(newPanes(before)).toEqual([pane]);
+    expect(looks(pane)).toBe(was);
   });
 
   /** Makes one whose last mark nobody heard of, with the operation that made it. */
@@ -444,8 +602,10 @@ describe.skipIf(!executable)("tmux that stops answering", { timeout: 120_000 }, 
           },
         },
       });
-      if (!lost) await expect(create(authority, "split")).rejects.toThrow("nobody knows whether");
-      await create(authority, "split");
+      const operation = randomUUID();
+      if (!lost)
+        await expect(create(authority, "split", operation)).rejects.toThrow("nobody knows whether");
+      await create(authority, "split", operation);
       const order = tmux(
         "list-panes",
         "-t",
