@@ -19,6 +19,7 @@ import { basename } from "node:path";
 import { tmuxTextArgument } from "@tmux-ide/tmux-bridge";
 import { sessionTarget } from "./lib/chrome-front-door.ts";
 import { IdeError } from "./lib/errors.ts";
+import { workInStat } from "./lib/process-work.ts";
 import { changeForRestore, readForRestore, unlessStopped } from "./restore-tmux-read.ts";
 import { processTicket, ticketRuns } from "./tmux-upgrade/lock.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
@@ -190,9 +191,8 @@ export function waitsAtPrompt(table: readonly string[], pid: string, defaultShel
 
 /**
  * What these processes did so far. A shell at its prompt does nothing, so this
- * stays the same. macOS counts their CPU time in hundredths of a second. Linux
- * shows whole seconds there, so it takes the page faults and CPU time from
- * proc(5), fields 10 to 17: each child that ended has added its own.
+ * stays the same. macOS counts their CPU time in hundredths of a second; for
+ * Linux see {@link workInStat}.
  */
 export function workDone(pids: readonly string[]): string {
   if (process.platform !== "linux")
@@ -202,12 +202,7 @@ export function workDone(pids: readonly string[]): string {
       timeout: 5_000,
     });
   return pids
-    .map((pid) => {
-      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-      // The program's name comes before the last ")", and can have spaces.
-      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-      return [pid, ...fields.slice(7, 15)].join(" ");
-    })
+    .map((pid) => `${pid} ${workInStat(readFileSync(`/proc/${pid}/stat`, "utf8"))}`)
     .join("\n");
 }
 

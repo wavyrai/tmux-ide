@@ -104021,6 +104021,17 @@ var init_chat_panes = __esm({
   }
 });
 
+// packages/daemon/src/lib/process-work.ts
+function workInStat(stat3) {
+  const fields = stat3.slice(stat3.lastIndexOf(")") + 2).split(" ");
+  return fields.slice(7, 15).join(" ");
+}
+var init_process_work = __esm({
+  "packages/daemon/src/lib/process-work.ts"() {
+    "use strict";
+  }
+});
+
 // packages/daemon/src/chat/chat-viewer-socket.ts
 var chat_viewer_socket_exports = {};
 __export(chat_viewer_socket_exports, {
@@ -104288,6 +104299,7 @@ var init_chat_viewer_socket = __esm({
 
 // packages/daemon/src/chat/chat-runtime.ts
 import { execFile as execFile14, execFileSync as execFileSync18 } from "node:child_process";
+import { readFile as readFile2 } from "node:fs/promises";
 import { homedir as homedir6 } from "node:os";
 import { basename as basename22, isAbsolute as isAbsolute31 } from "node:path";
 import { promisify as promisify4 } from "node:util";
@@ -104370,6 +104382,11 @@ async function psChildrenAsync(pid) {
   if (out === null) return null;
   return out.split("\n").map((row) => /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(row)).filter((match) => match !== null && match[2] === pid).map(([, child = "", , command4 = ""]) => ({ pid: child, command: command4 }));
 }
+async function workDoneAsync(pid) {
+  if (process.platform !== "linux")
+    return (await psAsync(["-o", "time=", "-p", pid]))?.trim() || null;
+  return readFile2(`/proc/${pid}/stat`, "utf8").then(workInStat, () => null);
+}
 async function psAgeMs(pid) {
   try {
     const out = (await psAsync(["-o", "etime=", "-p", pid]) ?? "").trim();
@@ -104445,7 +104462,7 @@ async function startChatRuntime(options) {
     return null;
   }
 }
-var SEMANTIC_PANE_OPTION5, COMMON_SHELLS, SEMANTIC_PANE_ID, PaneBindings, RELEASE_LIMIT_MS, PaneStamps, NO_SERVER, REMEMBERED_OPERATIONS, ChatRuntime, execFileAsync, SHELL_START_MS, PANE_ENV_KEYS;
+var SEMANTIC_PANE_OPTION5, COMMON_SHELLS, SEMANTIC_PANE_ID, PaneBindings, RELEASE_LIMIT_MS, PaneStamps, NO_SERVER, REMEMBERED_OPERATIONS, ChatRuntime, execFileAsync, SHELL_START_MS, QUIET_LOOKS, PANE_ENV_KEYS;
 var init_chat_runtime = __esm({
   "packages/daemon/src/chat/chat-runtime.ts"() {
     "use strict";
@@ -104453,6 +104470,7 @@ var init_chat_runtime = __esm({
     init_chat_agent_state();
     init_chat_panes();
     init_cli_command();
+    init_process_work();
     init_workspace_pane_creation2();
     init_workspace_registry();
     init_runtime_namespace();
@@ -104861,17 +104879,33 @@ var init_chat_runtime = __esm({
        * What keeps a pane from being taken over, or null when it is idle. While
        * the pane's shell is younger than SHELL_START_MS its startup files may
        * still run in front (Ubuntu's `locale`, a slow rc), so the check is
-       * re-read until the pane is idle or that time is up (#922 N4). The check
-       * itself is never skipped. Every read here is asynchronous (`runAsync`,
+       * re-read until the pane is idle or that time is up (#922 N4).
+       *
+       * One idle look isn't enough: between two rounds of a loop the shell is in
+       * front as well, and the chat would end that loop. So it must look idle
+       * QUIET_LOOKS times in a row, and have done no work in between (#1198).
+       * Every read here is asynchronous (`runAsync`,
        * `execFile`), so the wait never blocks the daemon's other panes.
        */
       async settledBusyProgram(server, foreground, panePid, startCommand, format) {
-        let busy = await this.busyProgram(server, foreground, panePid, startCommand);
-        if (busy === null) return null;
-        const age = this.options.processAgeMs ? this.options.processAgeMs(panePid) : await psAgeMs(panePid);
-        if (age === null || age >= SHELL_START_MS) return busy;
-        const deadline = Date.now() + SHELL_START_MS - age;
-        while (busy !== null && Date.now() < deadline) {
+        let busyUntil;
+        let idleSince;
+        let quiet = 0;
+        let before = null;
+        for (; ; ) {
+          const look = await this.busyProgram(server, foreground, panePid, startCommand);
+          const work = "shell" in look ? await this.shellWork(look.shell) : null;
+          quiet = work === null ? 0 : work === before ? quiet + 1 : 1;
+          before = work;
+          if (quiet === QUIET_LOOKS) return null;
+          const busy = "busy" in look ? look.busy : "a program";
+          if (work === null && busyUntil === void 0) {
+            const age = this.options.processAgeMs ? this.options.processAgeMs(panePid) : await psAgeMs(panePid);
+            busyUntil = Date.now() + SHELL_START_MS - (age ?? SHELL_START_MS);
+          }
+          if (work === null && Date.now() >= busyUntil) return busy;
+          if (work !== null) idleSince ??= Date.now();
+          if (quiet === 1 && Date.now() >= idleSince + SHELL_START_MS) return busy;
           await new Promise((resolve48) => setTimeout(resolve48, 100));
           let facts;
           try {
@@ -104881,12 +104915,15 @@ var init_chat_runtime = __esm({
           }
           const [, , , , , now = "", , , pid = "", ...start2] = facts;
           if (pid !== panePid) return busy;
-          busy = await this.busyProgram(server, now, panePid, start2.join("	"));
+          foreground = now;
+          startCommand = start2.join("	");
         }
-        return busy;
+      }
+      async shellWork(pid) {
+        return this.options.workDone ? this.options.workDone(pid) : workDoneAsync(pid);
       }
       /**
-       * The program that keeps a pane from being idle at its shell, or null.
+       * The program that keeps a pane from being idle at its shell, else that shell.
        *
        * A pane is idle at its shell (#922 reviews 3 and 4) when its foreground
        * is a shell; it was started as a bare shell (no command, or a shell with
@@ -104906,7 +104943,7 @@ var init_chat_runtime = __esm({
        * running children too, and must not make a fresh pane busy.
        */
       async busyProgram(server, foreground, panePid, startCommand) {
-        const busy = foreground || "a program";
+        const busy = { busy: foreground || "a program" };
         let configured = "";
         try {
           configured = basename22(
@@ -104936,8 +104973,8 @@ var init_chat_runtime = __esm({
         const group = this.options.foregroundGroup ? this.options.foregroundGroup(shellPid) : await psForegroundGroupAsync(shellPid);
         if (group === null || group !== shellPid) return busy;
         const stopped2 = this.options.stoppedChild ? this.options.stoppedChild(panePid) : await psStoppedChildAsync(panePid);
-        if (stopped2 === void 0) return "a program";
-        return stopped2;
+        if (stopped2 === void 0) return { busy: "a program" };
+        return stopped2 === null ? { shell: shellPid } : { busy: stopped2 };
       }
       /**
        * The one pane in `sessionName` stamped `semanticPaneId`. The session is
@@ -104982,6 +105019,7 @@ var init_chat_runtime = __esm({
     };
     execFileAsync = promisify4(execFile14);
     SHELL_START_MS = 3e3;
+    QUIET_LOOKS = 5;
     PANE_ENV_KEYS = [
       "PATH",
       "HOME",
@@ -121187,11 +121225,7 @@ function workDone(pids) {
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 5e3
     });
-  return pids.map((pid) => {
-    const stat3 = readFileSync47(`/proc/${pid}/stat`, "utf8");
-    const fields = stat3.slice(stat3.lastIndexOf(")") + 2).split(" ");
-    return [pid, ...fields.slice(7, 15)].join(" ");
-  }).join("\n");
+  return pids.map((pid) => `${pid} ${workInStat(readFileSync47(`/proc/${pid}/stat`, "utf8"))}`).join("\n");
 }
 function workWhenIdle(id2) {
   const panes = lines([
@@ -121333,6 +121367,7 @@ var init_restore_marks = __esm({
     init_src();
     init_chrome_front_door();
     init_errors2();
+    init_process_work();
     init_restore_tmux_read();
     init_lock();
     SESSION_MARK = "@tmux_ide_restore";
