@@ -129,7 +129,10 @@ describe.skipIf(!hasTmux).sequential("a pane that a chat takes over", { timeout:
         r.before((args) => {
           if (args[0] === "show-options" && (looks += 1) === 2) stop();
         });
-      await expect(r.create()).rejects.toMatchObject({ code: "workspace_unavailable" });
+      await expect(r.create()).rejects.toMatchObject({
+        code: "workspace_unavailable",
+        message: "The daemon stops, so no chat was started.",
+      });
       await stopped;
       expect(r.agents()).toBe(when === "starts the agent" ? 1 : 0);
       expect(r.shell()).toBe(shell);

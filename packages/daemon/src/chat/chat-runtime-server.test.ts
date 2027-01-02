@@ -342,6 +342,30 @@ describe("the chat runtime's tmux server", () => {
       });
     });
 
+    it.each([
+      ["the last look before the agent", 5, 0],
+      ["the last look after it", 10, 1],
+    ])("and stops with the daemon at %s", async (_, last, agents) => {
+      const [looks, started] = [vi.fn(), vi.fn()];
+      let stopped: Promise<void> | undefined;
+      const b = await shellPane({
+        workDone: () => {
+          looks();
+          if (looks.mock.calls.length === last) stopped = b.runtime.dispose();
+          return "a";
+        },
+      });
+      b.whileStarting(started);
+      await expect(b.runtime.create(here)).rejects.toMatchObject({
+        code: "workspace_unavailable",
+        message: "The daemon stops, so no chat was started.",
+      });
+      await stopped;
+      expect(started).toHaveBeenCalledTimes(agents);
+      expect(b.server.started()).toBe(0);
+      expect(b.service.list()).toEqual([]);
+    });
+
     it("and leaves the pane alone when it has another process", async () => {
       const b = await shellPane({});
       let asked = 0;
@@ -587,6 +611,19 @@ describe("a tmux that does not answer about a chat (#1238)", () => {
     await expect(b.runtime.create({ operationId: "op-1", intent })).rejects.toMatchObject({
       code: "workspace_unavailable",
     });
+  });
+
+  it("makes no pane when the daemon stops while the agent starts", async () => {
+    const server = fakeServer("1:100");
+    const b = await bench(server);
+    let stopped: Promise<void> | undefined;
+    b.whileStarting(() => void (stopped = b.runtime.dispose()));
+    await expect(b.runtime.create({ operationId: "op-1", intent })).rejects.toMatchObject({
+      code: "workspace_unavailable",
+      message: "The daemon stops, so no chat was started.",
+    });
+    await stopped;
+    expect(server.started()).toBe(0);
   });
 
   it("stops without waiting for a pane that tmux does not make", async () => {
