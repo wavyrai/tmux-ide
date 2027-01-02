@@ -179,8 +179,8 @@ describe.skipIf(!real).sequential("a tmux that gives no answer", () => {
       expect(shown()).toContain("second");
       chmodSync(socket, 0o700);
       tmux("kill-session", "-t", "=second");
-      tmux("new-session", "-d", "-s", "late", "cat");
-      await vi.waitFor(() => expect(shown()).toContain("late"), { timeout: 10_000 });
+      tmux("new-session", "-d", "-s", "newcomer", "cat");
+      await vi.waitFor(() => expect(shown()).toContain("newcomer"), { timeout: 10_000 });
       expect(shown()).not.toContain("second");
       expect(shown()).not.toContain("Permission denied");
     } finally {

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import {
   asyncRefusalProbe,
+  lookForDeletedHolder,
   lookForHolder,
   socketHolder,
   systemRefusalProbe,
@@ -38,6 +39,8 @@ it.each([
     const others = "p1\ncother\nn/tmp/other\n";
     vi.mocked(execFileSync).mockReturnValueOnce(others);
     expect(socketHolder(socket, mac)).toBe("nobody");
+    // One network disk that hangs holds it up without -b.
+    expect(vi.mocked(execFileSync).mock.lastCall![1]).toContain("-b");
     vi.mocked(execFileSync).mockImplementationOnce(() => {
       throw Object.assign(new Error("lsof"), { stdout: others, ...end });
     });
@@ -95,6 +98,27 @@ it("asks once more when lsof answered in time but this process was busy", async 
   await nextLsof(list, 1_000);
   expect(await look(socket)).toEqual(LATE);
 }, 20_000);
+
+// Nobody knows what the first one would have said, so no second server may start.
+it.each([
+  ["fails", "exit 1"],
+  ["fails with a list", "echo p1; echo cother; echo n/tmp/other; exit 1"],
+  ["is killed", "kill -KILL $$"],
+])(
+  "stays late when the second lsof %s",
+  async (_, second) => {
+    const { socket } = heldSocket();
+    await nextLsof("sleep 30");
+    await nextLsof(second);
+    expect(await look(socket)).toEqual(LATE);
+    rmSync(socket);
+    await nextLsof("sleep 30");
+    await nextLsof(second);
+    const probe = { ...asyncRefusalProbe, platform: "darwin" as const };
+    expect(await withoutWaiting(lookForDeletedHolder(socket, probe, true))).toEqual(LATE);
+  },
+  20_000,
+);
 
 it("waits hardly longer for an lsof that never answers, and asks no third time", async () => {
   const { socket } = heldSocket();

@@ -19,7 +19,7 @@ export class TmuxNotAnsweringError extends Error {
     const reason = unsaid ? "" : `: ${why.replace(/\.$/u, "")}`;
     // The command says it in full, with what a person can do.
     const more = advice.length
-      ? `, or run "tmux-ide start" in the project's folder to see what you can do`
+      ? `, or run "tmux-ide restore --dry-run" to see what you can do`
       : "";
     super(
       `tmux does not answer, so ${nothing}${reason}. Your sessions can still be there. Try again when tmux answers${more}.`,

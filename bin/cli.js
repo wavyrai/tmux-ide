@@ -594,7 +594,9 @@ var init_refused_socket = __esm({
       platform: process.platform,
       listSockets: () => lsofAsync(socketsArgs()).catch((error) => {
         if (error.stopped !== "limit") throw error;
-        return lsofAsync(socketsArgs(), LSOF_AGAIN_MS);
+        return lsofAsync(socketsArgs(), LSOF_AGAIN_MS).catch(() => {
+          throw error;
+        });
       }).catch((error) => {
         throw lsofFailed(error);
       }),
@@ -27409,7 +27411,7 @@ var init_tmux_unanswered = __esm({
         const [why = "", ...advice2] = String(cause.message).split("\n");
         const unsaid = !why || NO_REASON.has(why) || cause instanceof TmuxReadStopped;
         const reason3 = unsaid ? "" : `: ${why.replace(/\.$/u, "")}`;
-        const more = advice2.length ? `, or run "tmux-ide start" in the project's folder to see what you can do` : "";
+        const more = advice2.length ? `, or run "tmux-ide restore --dry-run" to see what you can do` : "";
         super(
           `tmux does not answer, so ${nothing}${reason3}. Your sessions can still be there. Try again when tmux answers${more}.`,
           { cause }

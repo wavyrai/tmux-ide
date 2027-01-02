@@ -99,7 +99,10 @@ export const asyncRefusalProbe: AsyncRefusalProbe = {
       .catch((error) => {
         if ((error as ProgramError).stopped !== "limit") throw error;
         // It can have answered in time, while this process was too busy to read it.
-        return lsofAsync(socketsArgs(), LSOF_AGAIN_MS);
+        // Whatever goes wrong now, the first answer was late: that is what counts.
+        return lsofAsync(socketsArgs(), LSOF_AGAIN_MS).catch(() => {
+          throw error;
+        });
       })
       .catch((error) => {
         throw lsofFailed(error);
