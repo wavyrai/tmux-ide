@@ -22,33 +22,38 @@ it.each([
   [
     "too late",
     { code: "ETIMEDOUT" },
-    { code: null, killed: true },
+    { code: null, stopped: "limit" },
     "lsof did not answer within 2 s",
+    true,
   ],
-])("doesn't trust the list of an lsof that ends %s", async (_, end, asyncEnd, unclear) => {
-  const folder = mkdtempSync(join(tmpdir(), "refused-lsof-"));
-  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
-  const socket = join(folder, "s.sock");
-  writeFileSync(socket, "");
-  const mac = { ...systemRefusalProbe, platform: "darwin" as const };
-  const others = "p1\ncother\nn/tmp/other\n";
-  vi.mocked(execFileSync).mockReturnValueOnce(others);
-  expect(socketHolder(socket, mac)).toBe("nobody");
-  vi.mocked(execFileSync).mockImplementationOnce(() => {
-    throw Object.assign(new Error("lsof"), { stdout: others, ...end });
-  });
-  expect(socketHolder(socket, mac)).toEqual({ unclear });
+])(
+  "doesn't trust the list of an lsof that ends %s",
+  async (_, end, asyncEnd, unclear, late?: boolean) => {
+    const answer = { unclear, ...(late && { late }) };
+    const folder = mkdtempSync(join(tmpdir(), "refused-lsof-"));
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+    const socket = join(folder, "s.sock");
+    writeFileSync(socket, "");
+    const mac = { ...systemRefusalProbe, platform: "darwin" as const };
+    const others = "p1\ncother\nn/tmp/other\n";
+    vi.mocked(execFileSync).mockReturnValueOnce(others);
+    expect(socketHolder(socket, mac)).toBe("nobody");
+    vi.mocked(execFileSync).mockImplementationOnce(() => {
+      throw Object.assign(new Error("lsof"), { stdout: others, ...end });
+    });
+    expect(socketHolder(socket, mac)).toEqual(answer);
 
-  // The daemon's own way to ask.
-  const look = () =>
-    withoutWaiting(lookForHolder(socket, { ...asyncRefusalProbe, platform: "darwin" }));
-  const lsof = (error: object | null) =>
-    vi
-      .mocked(execFile)
-      .mockImplementationOnce(((...given: unknown[]) =>
-        (given.at(-1) as (...answer: unknown[]) => void)(error, others)) as never);
-  lsof(null);
-  expect(await look()).toBe("nobody");
-  lsof(Object.assign(new Error("lsof"), asyncEnd));
-  expect(await look()).toEqual({ unclear });
-});
+    // The daemon's own way to ask.
+    const look = () =>
+      withoutWaiting(lookForHolder(socket, { ...asyncRefusalProbe, platform: "darwin" }));
+    const lsof = (error: object | null) =>
+      vi
+        .mocked(execFile)
+        .mockImplementationOnce(((...given: unknown[]) =>
+          (given.at(-1) as (...answer: unknown[]) => void)(error, others)) as never);
+    lsof(null);
+    expect(await look()).toBe("nobody");
+    lsof(Object.assign(new Error("lsof"), asyncEnd));
+    expect(await look()).toEqual(answer);
+  },
+);

@@ -1,7 +1,5 @@
 /** Private development ownership records; runtime UUIDs are deliberately not process identities. */
 import { randomUUID } from "node:crypto";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import {
   closeSync,
   constants,
@@ -15,8 +13,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { runProgram } from "@tmux-ide/tmux-bridge";
 import type { DevelopmentInstance } from "./development-instance.ts";
-const execute = promisify(execFile);
 export function cleanManagerEnvironment(
   source: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
@@ -108,16 +106,10 @@ export async function developmentProcessIdentity(pid: number): Promise<string | 
     if (process.platform === "linux") {
       return linuxDevelopmentProcessIdentity(pid);
     }
-    const { stdout } = await execute(
+    const stdout = await runProgram(
       "/bin/ps",
       ["-p", String(pid), "-o", "lstart=", "-o", "command="],
-      {
-        env: cleanManagerEnvironment(),
-        encoding: "utf8",
-        timeout: 1000,
-        killSignal: "SIGKILL",
-        maxBuffer: 8192,
-      },
+      { limitMs: 1000, environment: cleanManagerEnvironment(), maxOutput: 8192 },
     );
     return stdout.trim() || null;
   } catch (error) {
@@ -141,16 +133,10 @@ export interface DevelopmentIdentityRecord {
 }
 export async function developmentWorktreeIdentity(instance: DevelopmentInstance) {
   const tree = lstatSync(instance.worktree);
-  const { stdout } = await execute(
+  const stdout = await runProgram(
     "git",
     ["-C", instance.worktree, "rev-parse", "--absolute-git-dir"],
-    {
-      env: cleanManagerEnvironment(),
-      encoding: "utf8",
-      timeout: 2000,
-      killSignal: "SIGKILL",
-      maxBuffer: 8192,
-    },
+    { limitMs: 2000, environment: cleanManagerEnvironment(), maxOutput: 8192 },
   );
   const path = realpathSync(stdout.trim());
   const git = lstatSync(path);

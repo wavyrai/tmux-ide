@@ -253,6 +253,7 @@ describe("the chat runtime's tmux server", () => {
         foregroundGroup: (pid) => pid,
         stoppedChild: () => null,
         shellChildren: () => [],
+        workDone: () => "0:00.01",
       });
       // The shell still starts at the first look; the server is replaced during the wait.
       let looks = 0;
@@ -274,6 +275,30 @@ describe("the chat runtime's tmux server", () => {
       expect(next.writes()).toEqual([]);
     },
   );
+
+  // Each look falls between two rounds of a loop: the shell is in front, without a program.
+  it.each([
+    ["goes on working", () => String(Math.random())],
+    ["can't be read", () => null],
+  ])("takes over no pane whose shell looks idle but %s", async (_, workDone) => {
+    const server = fakeServer("1:100");
+    server.front = () => "zsh";
+    const b = await bench(server, undefined, {
+      commandLine: () => "-zsh",
+      processAgeMs: () => 60_000,
+      foregroundGroup: (pid) => pid,
+      stoppedChild: () => null,
+      shellChildren: () => [],
+      workDone,
+    });
+    await expect(
+      b.runtime.create({
+        operationId: "op-loop",
+        intent: { target: { pane: "%1" }, harness: "claude-code", placement: "here" },
+      }),
+    ).rejects.toMatchObject({ code: "bad_request" });
+    expect(server.calls.filter(startsPlaceholder)).toEqual([]);
+  });
 
   it("takes up the chats whose panes are on a server that comes later", async () => {
     const server = fakeServer("1:100");

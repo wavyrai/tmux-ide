@@ -75,7 +75,14 @@ export interface Bench {
     extra?: Partial<
       Pick<
         ChatRuntimeOptions,
-        "workspaces" | "foregroundGroup" | "commandLine" | "stoppedChild" | "run" | "shellChildren"
+        | "workspaces"
+        | "foregroundGroup"
+        | "commandLine"
+        | "stoppedChild"
+        | "run"
+        | "shellChildren"
+        | "workDone"
+        | "watchIntervalMs"
       >
     >,
   ) => Promise<ChatRuntime>;

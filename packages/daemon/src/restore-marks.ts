@@ -14,10 +14,12 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { tmuxTextArgument } from "@tmux-ide/tmux-bridge";
 import { sessionTarget } from "./lib/chrome-front-door.ts";
 import { IdeError } from "./lib/errors.ts";
+import { workInStat } from "./lib/process-work.ts";
 import { changeForRestore, readForRestore, unlessStopped } from "./restore-tmux-read.ts";
 import { processTicket, ticketRuns } from "./tmux-upgrade/lock.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
@@ -188,11 +190,28 @@ export function waitsAtPrompt(table: readonly string[], pid: string, defaultShel
 }
 
 /**
- * Whether every pane is as a restore makes it: opened without a command, and
- * with nothing running in its shell. A restore types commands only after the
- * last window of a session is there.
+ * What these processes did so far. A shell at its prompt does nothing, so this
+ * stays the same. macOS counts their CPU time in hundredths of a second; for
+ * Linux see {@link workInStat}.
  */
-function runsNothing(id: string): boolean {
+export function workDone(pids: readonly string[]): string {
+  if (process.platform !== "linux")
+    return execFileSync("/bin/ps", ["-o", "pid=,time=", "-p", pids.join(",")], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5_000,
+    });
+  return pids
+    .map((pid) => `${pid} ${workInStat(readFileSync(`/proc/${pid}/stat`, "utf8"))}`)
+    .join("\n");
+}
+
+/**
+ * The {@link workDone} of a session in which every pane is as a restore makes it:
+ * opened without a command, and with nothing running in its shell. Else null. A
+ * restore types commands only after the last window of a session is there.
+ */
+function workWhenIdle(id: string): string | null {
   const panes = lines([
     ...["list-panes", "-s", "-t", `${id}:`],
     ...["-F", "#{pane_pid}\t#{pane_start_command}"],
@@ -200,13 +219,18 @@ function runsNothing(id: string): boolean {
   // Read after the panes, so a program in a new pane can't be missed for a shell.
   const table = processTable();
   const shell = basename(lines(["show-options", "-gv", "default-shell"])[0] ?? "");
-  return (
+  const idle =
     panes.length > 0 &&
     panes.every((pane) => {
       const [pid = "", ...start] = pane.split("\t");
       return start.join("") === "" && waitsAtPrompt(table, pid, shell);
-    })
-  );
+    });
+  if (!idle) return null;
+  try {
+    return workDone(panes.map((pane) => pane.split("\t")[0]!));
+  } catch {
+    return null;
+  }
 }
 
 function processTable(): string[] {
@@ -224,16 +248,27 @@ function processTable(): string[] {
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** Looks in a row that must find nothing. Between two rounds a loop looked idle 3 times at most. */
+/** Looks in a row that must find nothing, and the same work done. */
 const IDLE_LOOKS = 10;
 
-/** A new shell runs the programs of its rc files first, so this waits for it. */
-async function comesToNothing(id: string): Promise<boolean> {
+/**
+ * Whether `look` gives the same work {@link IDLE_LOOKS} times in a row. Idle looks
+ * alone don't tell: between two rounds of a loop the shell has no child and sleeps,
+ * and on a busy machine each look can fall there. A new shell runs the programs of
+ * its rc files first, so this waits for it.
+ */
+export async function staysIdle(
+  look: () => string | null,
+  wait: () => Promise<void> = () => pause(100),
+): Promise<boolean> {
   let idle = 0;
+  let before: string | null = null;
   for (let looks = 0; looks < 30 + IDLE_LOOKS; looks += 1) {
-    idle = runsNothing(id) ? idle + 1 : 0;
+    const work = look();
+    idle = work === null ? 0 : work === before ? idle + 1 : 1;
+    before = work;
     if (idle === IDLE_LOOKS) return true;
-    await pause(100);
+    await wait();
   }
   return false;
 }
@@ -320,7 +355,7 @@ export async function endUnfinished(
     if (goes.some(({ id }) => wasAttached(id))) continue;
     // Windows that go with them: only when nothing runs in there.
     let idle = true;
-    if (!alone) for (const { id } of goes) idle &&= await comesToNothing(id);
+    if (!alone) for (const { id } of goes) idle &&= await staysIdle(() => workWhenIdle(id));
     if (!idle) continue;
     if (!dryRun) for (const session of goes) endUntouched(session);
     ended.push(...goes.map(({ name }) => name));

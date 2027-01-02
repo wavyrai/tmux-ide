@@ -1,7 +1,7 @@
-import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute } from "node:path";
-import { promisify } from "node:util";
+import { runProgram } from "@tmux-ide/tmux-bridge";
 import type { WorkspaceChatCreateArguments, WorkspaceChatCreateResult } from "@tmux-ide/contracts";
 import {
   ChatPaneCreateError,
@@ -27,6 +27,7 @@ import {
   tmuxUnanswered,
 } from "../lib/tmux-unanswered.ts";
 import { resolveCliCommand } from "../lib/cli-command.ts";
+import { workInStat } from "../lib/process-work.ts";
 import { semanticPaneIdForOperation } from "../lib/workspace-pane-creation.ts";
 import { getDefaultWorkspaceRegistry } from "../lib/workspace-registry.ts";
 import { resolveRuntimeNamespace, runtimeNamespaceEnvironment } from "../lib/runtime-namespace.ts";
@@ -114,6 +115,8 @@ export interface ChatRuntimeOptions {
   readonly shellChildren?: (pid: string) => Array<{ pid: string; command: string }> | null;
   /** How long ago `pid` started, in ms, or null; defaults to `ps -o etime=`. */
   readonly processAgeMs?: (pid: string) => number | null;
+  /** What `pid` did so far, or null when nobody can say; defaults to `ps` or `/proc`. */
+  readonly workDone?: (pid: string) => string | null;
   /** The clock and timer of the panes' agent stamps (S6); tests pass their own. */
   readonly agentStamps?: {
     readonly nowSec?: () => number;
@@ -809,8 +812,12 @@ export class ChatRuntime implements ChatPaneBackend {
    * What keeps a pane from being taken over, or null when it is idle. While
    * the pane's shell is younger than SHELL_START_MS its startup files may
    * still run in front (Ubuntu's `locale`, a slow rc), so the check is
-   * re-read until the pane is idle or that time is up (#922 N4). The check
-   * itself is never skipped. Every read here is asynchronous (`runAsync`,
+   * re-read until the pane is idle or that time is up (#922 N4).
+   *
+   * One idle look isn't enough: between two rounds of a loop the shell is in
+   * front as well, and the chat would end that loop. So it must look idle
+   * QUIET_LOOKS times in a row, and have done no work in between (#1198).
+   * Every read here is asynchronous (`runAsync`,
    * `execFile`), so the wait never blocks the daemon's other panes.
    */
   private async settledBusyProgram(
@@ -820,14 +827,27 @@ export class ChatRuntime implements ChatPaneBackend {
     startCommand: string,
     format: readonly string[],
   ): Promise<string | null> {
-    let busy = await this.busyProgram(server, foreground, panePid, startCommand);
-    if (busy === null) return null;
-    const age = this.options.processAgeMs
-      ? this.options.processAgeMs(panePid)
-      : await psAgeMs(panePid);
-    if (age === null || age >= SHELL_START_MS) return busy;
-    const deadline = Date.now() + SHELL_START_MS - age;
-    while (busy !== null && Date.now() < deadline) {
+    let busyUntil: number | undefined;
+    let idleSince: number | undefined;
+    let quiet = 0;
+    let before: string | null = null;
+    for (;;) {
+      const look = await this.busyProgram(server, foreground, panePid, startCommand);
+      const work = "shell" in look ? await this.shellWork(look.shell) : null;
+      quiet = work === null ? 0 : work === before ? quiet + 1 : 1;
+      before = work;
+      if (quiet === QUIET_LOOKS) return null;
+      const busy = "busy" in look ? look.busy : "a program";
+      if (work === null && busyUntil === undefined) {
+        const age = this.options.processAgeMs
+          ? this.options.processAgeMs(panePid)
+          : await psAgeMs(panePid);
+        busyUntil = Date.now() + SHELL_START_MS - (age ?? SHELL_START_MS);
+      }
+      if (work === null && Date.now() >= busyUntil!) return busy;
+      // It looks idle but goes on working. Slow looks alone are no reason to give up.
+      if (work !== null) idleSince ??= Date.now();
+      if (quiet === 1 && Date.now() >= idleSince! + SHELL_START_MS) return busy;
       await new Promise((resolve) => setTimeout(resolve, 100));
       let facts: string[];
       try {
@@ -837,13 +857,17 @@ export class ChatRuntime implements ChatPaneBackend {
       }
       const [, , , , , now = "", , , pid = "", ...start] = facts;
       if (pid !== panePid) return busy;
-      busy = await this.busyProgram(server, now, panePid, start.join("\t"));
+      foreground = now;
+      startCommand = start.join("\t");
     }
-    return busy;
+  }
+
+  private async shellWork(pid: string): Promise<string | null> {
+    return this.options.workDone ? this.options.workDone(pid) : workDoneAsync(pid);
   }
 
   /**
-   * The program that keeps a pane from being idle at its shell, or null.
+   * The program that keeps a pane from being idle at its shell, else that shell.
    *
    * A pane is idle at its shell (#922 reviews 3 and 4) when its foreground
    * is a shell; it was started as a bare shell (no command, or a shell with
@@ -867,8 +891,8 @@ export class ChatRuntime implements ChatPaneBackend {
     foreground: string,
     panePid: string,
     startCommand: string,
-  ): Promise<string | null> {
-    const busy = foreground || "a program";
+  ): Promise<{ readonly busy: string } | { readonly shell: string }> {
+    const busy = { busy: foreground || "a program" };
     let configured = "";
     try {
       configured = basename(
@@ -909,8 +933,8 @@ export class ChatRuntime implements ChatPaneBackend {
     const stopped = this.options.stoppedChild
       ? this.options.stoppedChild(panePid)
       : await psStoppedChildAsync(panePid);
-    if (stopped === undefined) return "a program";
-    return stopped;
+    if (stopped === undefined) return { busy: "a program" };
+    return stopped === null ? { shell: shellPid } : { busy: stopped };
   }
 
   /**
@@ -972,16 +996,15 @@ const createdChat = (
 const tmuxAsync = (server: ChatTmuxServer, args: readonly string[]): Promise<string> =>
   server.run(args);
 
-const execFileAsync = promisify(execFile);
-
 /** How long a fresh pane's shell may run its startup files in front (#922 N4). */
 const SHELL_START_MS = 3000;
+/** Looks in a row, 0.1 s apart, at which a shell must be idle and have done nothing. */
+const QUIET_LOOKS = 5;
 
 /** `ps` with `args`, without blocking; null when it fails. */
 async function psAsync(args: readonly string[]): Promise<string | null> {
   try {
-    const { stdout } = await execFileAsync("ps", [...args], { encoding: "utf8", timeout: 2000 });
-    return stdout;
+    return await runProgram("ps", args, { limitMs: 2000 });
   } catch {
     return null;
   }
@@ -1040,6 +1063,16 @@ async function psChildrenAsync(
     .map(([, child = "", , command = ""]) => ({ pid: child, command }));
 }
 
+/**
+ * What `pid` did so far, or null when nobody can say. macOS counts CPU time in
+ * hundredths of a second.
+ */
+async function workDoneAsync(pid: string): Promise<string | null> {
+  if (process.platform !== "linux")
+    return (await psAsync(["-o", "time=", "-p", pid]))?.trim() || null;
+  return readFile(`/proc/${pid}/stat`, "utf8").then(workInStat, () => null);
+}
+
 /** How long ago `pid` started, from `ps -o etime=` ([[dd-]hh:]mm:ss), or null. */
 async function psAgeMs(pid: string): Promise<number | null> {
   try {
@@ -1055,17 +1088,20 @@ async function psAgeMs(pid: string): Promise<number | null> {
   }
 }
 
+const psStoppedChildAsync = async (pid: string) =>
+  stoppedChildIn(await psAsync(["-A", "-o", "pid=,ppid=,stat=,comm="]), pid);
+
 /**
- * The name of a stopped process below `pid` (`ps` state T), null when none
- * is, undefined when `ps` can't say.
+ * PURE. The name of a stopped process below `pid` (`ps` state T), null when
+ * none is, undefined when `ps` can't say: also when its list lacks `pid`.
  */
-async function psStoppedChildAsync(pid: string): Promise<string | null | undefined> {
-  const out = await psAsync(["-A", "-o", "pid=,ppid=,stat=,comm="]);
+export function stoppedChildIn(out: string | null, pid: string): string | null | undefined {
   if (out === null) return undefined;
   const rows = out
     .split("\n")
     .map((line) => /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/u.exec(line))
     .filter((match): match is RegExpExecArray => match !== null);
+  if (!rows.some(([, id]) => id === pid)) return undefined;
   const below = new Set([pid]);
   for (let grew = true; grew; ) {
     grew = false;

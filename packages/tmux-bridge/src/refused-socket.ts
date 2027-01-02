@@ -1,6 +1,7 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { runProgram, type ProgramError } from "./run-program.ts";
 import { inTurn, value, type Steps } from "./steps.ts";
 
 /**
@@ -11,7 +12,10 @@ import { inTurn, value, type Steps } from "./steps.ts";
  */
 export interface RefusalProbe {
   readonly platform: NodeJS.Platform;
-  /** This user's Unix sockets as `lsof -Fpcn` prints them. Throws, with the reason, when it can't say. */
+  /**
+   * This user's Unix sockets as `lsof -Fpcn` prints them. Throws, with the reason, when it can't
+   * say; with `late` when it didn't answer in time.
+   */
   readonly listSockets: () => string;
   /** The folder that a process works in now, or null when nobody can say. */
   readonly folderOf: (pid: number) => string | null;
@@ -28,24 +32,23 @@ export interface AsyncRefusalProbe {
 
 const LSOF_LIMIT_MS = 2_000;
 const LSOF = "/usr/sbin/lsof";
-const lsofOptions = () => ({
-  encoding: "utf8" as const,
-  // Else it writes an accent as a code.
-  env: { ...process.env, LC_ALL: "en_US.UTF-8" },
-  timeout: LSOF_LIMIT_MS,
-  killSignal: "SIGKILL" as const,
-  maxBuffer: 8 * 1024 * 1024,
-});
+const LSOF_MAX_OUTPUT = 8 * 1024 * 1024;
+/** Else it writes an accent as a code. */
+const lsofEnvironment = () => ({ ...process.env, LC_ALL: "en_US.UTF-8" });
 const lsof = (args: readonly string[]): string =>
   execFileSync(LSOF, ["-w", "-a", ...args], {
-    ...lsofOptions(),
+    encoding: "utf8",
+    env: lsofEnvironment(),
+    timeout: LSOF_LIMIT_MS,
+    killSignal: "SIGKILL",
+    maxBuffer: LSOF_MAX_OUTPUT,
     stdio: ["ignore", "pipe", "ignore"],
   });
 const lsofAsync = (args: readonly string[]): Promise<string> =>
-  new Promise((resolve, reject) => {
-    execFile(LSOF, ["-w", "-a", ...args], lsofOptions(), (error, stdout) =>
-      error ? reject(error) : resolve(stdout),
-    );
+  runProgram(LSOF, ["-w", "-a", ...args], {
+    limitMs: LSOF_LIMIT_MS,
+    environment: lsofEnvironment(),
+    maxOutput: LSOF_MAX_OUTPUT,
   });
 
 const socketsArgs = () => ["-U", "-u", String(process.getuid?.() ?? 0), "-Fpcn"];
@@ -54,17 +57,16 @@ const folderIn = (listing: string) => nameFrom(/^n(\/.*)$/mu.exec(listing)?.[1] 
 
 /** With an error the list can lack a server, so what it did print doesn't count. */
 function lsofFailed(cause: unknown): Error {
-  const { code, status, killed } = cause as {
+  const { code, status, stopped } = cause as Pick<ProgramError, "stopped"> & {
     code?: string | number | null;
     status?: number | null;
-    killed?: boolean;
   };
+  const late = code === "ETIMEDOUT" || stopped === "limit";
   const exit = status ?? (typeof code === "number" ? code : undefined);
-  const why =
-    code === "ETIMEDOUT" || killed
-      ? `did not answer within ${LSOF_LIMIT_MS / 1000} s`
-      : `failed (${exit === undefined ? code : `exit code ${exit}`})`;
-  return new Error(`lsof ${why}`, { cause });
+  const why = late
+    ? `did not answer within ${LSOF_LIMIT_MS / 1000} s`
+    : `failed (${exit === undefined ? code : `exit code ${exit}`})`;
+  return Object.assign(new Error(`lsof ${why}`, { cause }), { late });
 }
 
 export const systemRefusalProbe: RefusalProbe = {
@@ -104,6 +106,8 @@ export interface SocketHolder {
 /** Nobody can say who has the socket, and why not. */
 export interface Unclear {
   readonly unclear: string;
+  /** lsof didn't answer in time. */
+  readonly late?: true;
 }
 
 const fileAt = (path: string) => {
@@ -160,7 +164,8 @@ const inRealFolder = (path: string): string => {
  * Who still has a socket whose file is gone: macOS cleans up /tmp, and the
  * server goes on. Only its name is left to compare. Not looked for on Linux.
  *
- * With `certain`, only a process that lsof lists with that absolute path counts.
+ * With `certain`, only a process that lsof lists with that absolute path counts,
+ * and no answer in time: a server can be there then.
  */
 export function* lookForDeletedHolder(
   path: string,
@@ -175,7 +180,8 @@ export function* lookForDeletedHolder(
     path,
     (name) => inRealFolder(name).normalize() === wanted,
   );
-  return certain && typeof holder === "object" && "unclear" in holder ? "nobody" : holder;
+  const doubt = typeof holder === "object" && "unclear" in holder && !holder.late;
+  return certain && doubt ? "nobody" : holder;
 }
 
 const CODES: Readonly<Record<string, string>> = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
@@ -206,7 +212,8 @@ function* holderIn(
   try {
     listing = yield* value(probe.listSockets());
   } catch (error) {
-    return { unclear: (error as Error).message };
+    const { message, late } = error as Error & { late?: boolean };
+    return { unclear: message, ...(late && { late }) };
   }
   // Without a single socket the listing itself didn't work.
   let doubt: string | null = "lsof listed no socket at all";
