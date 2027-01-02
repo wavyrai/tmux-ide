@@ -623,6 +623,19 @@ describe.skipIf(!executable).sequential("archiving panes, live tmux", () => {
     expect(r.show("c", `#{${ARCHIVED_OPTION}}`)).toBe(c.id);
   });
 
+  it("does nothing when it became the last pane of a window that is in another session", async () => {
+    const r = rig();
+    r.four();
+    const c = await r.away("c");
+    r.split("x", "c", []);
+    r.tmux("new-session", "-d", "-s", "other", "cat");
+    r.tmux("link-window", "-d", "-s", r.show("c", "#{window_id}"), "-t", "=other:");
+    r.tmux("kill-pane", "-t", "=other:0");
+    r.justBefore(() => r.tmux("kill-pane", "-t", r.panes.x!));
+    expect(await r.back(c)).toMatchObject({ outcome: "refused", reason: "state-changed" });
+    expect(r.tmux("list-sessions", "-F", "#{session_name}")).toBe("other\nwork");
+  });
+
   it("keeps a zoom that began or ended meanwhile", async () => {
     const r = rig();
     r.four();

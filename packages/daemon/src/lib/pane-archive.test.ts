@@ -130,6 +130,20 @@ describe("archiving a pane", () => {
     expect(sent[0]!.commands).toHaveLength(1);
   });
 
+  it("refuses a floating pane in each way that tmux writes one", async () => {
+    const box = '"w":9,"h":9,"x":0,"y":0';
+    const json = `{"V":2,"L":{"t":"v",${box},"c":[{"t":"p",${box},"i":0,"I":"%2"},{"t":"p",${box},"i":1,"z":0,"I":"%1"}]}}`;
+    const text = "ab12,9x9,0,0[9x9,0,0,2,5x5,2,2,1]";
+    for (const [written, reason] of [
+      [json, "pane-floating"],
+      [`${text}<5x5,2,2,1>`, "pane-floating"],
+      [text, "zoomed-with-floating"],
+    ] as const) {
+      const panes = named("21").map((pane) => ({ ...pane, layout: written }));
+      expect(await rig(panes).find("1")).toEqual({ outcome: "refused", reason });
+    }
+  });
+
   it.each([
     ["pane-missing", named("23")],
     ["pane-without-id", [{ name: "1" }, { name: "2", window: "2", id: "pane.1" }]],
@@ -265,6 +279,20 @@ describe("restoring a pane", () => {
       2,
     );
     expect(await restore([{ name: "1", mark: "other" }, away], "2", record)).toHaveLength(1);
+  });
+
+  it("never goes beside a floating pane, nor by a layout with one of tmux 3.7", async () => {
+    const floats = "ab12,9x9,0,0[9x9,0,0,1,5x5,2,2,3]<5x5,2,2,3>";
+    const float = { name: "3", layout: floats };
+    const record = entry("2", 1, [layout("132", null, floats)]);
+    expect(await restore([{ name: "1", layout: floats }, float, AWAY("2")], "2", record)).toEqual([
+      "join-pane -d -s %2 -t %1",
+    ]);
+    expect(await restore([float, AWAY("2")], "2", record)).toEqual([]);
+    const archived = { name: "1", layout: floats, mark: "other" };
+    expect(await restore([archived, float, AWAY("2")], "2", record)).toEqual([
+      "swap-pane -d -s %2 -t %1",
+    ]);
   });
 
   it("refuses a pane that isn't archived under this record", async () => {
