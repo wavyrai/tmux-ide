@@ -138,6 +138,7 @@ describe("createChatPane", () => {
 
   it.each([
     ["the command", { "split-window": silence }],
+    ["the command, which tmux can still run", { "split-window": silence, "list-panes": "-\n" }],
     ["the look for it", { "list-panes": silence }],
     ["the look for it, as it refuses", { "list-panes": refused }],
     ["the look for it, with an empty list", { "list-panes": "\n" }],

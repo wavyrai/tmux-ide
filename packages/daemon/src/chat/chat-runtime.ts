@@ -304,7 +304,6 @@ async function takeUpPanes(
   }
   let complete = true;
   for (const found of discovered) {
-    if (!current()) return true;
     if (panes.trackedPane(found.chatId) !== undefined) continue;
     // Take up only the pane this daemon recorded for the chat, and only
     // while it runs our placeholder for that chat (#893 review, PM decision).
@@ -317,9 +316,6 @@ async function takeUpPanes(
       const line = options.commandLine
         ? options.commandLine(found.pid)
         : await psCommandLineAsync(found.pid);
-      // The server can have changed, and the chat can have been taken up.
-      if (!current()) return true;
-      if (panes.trackedPane(found.chatId) !== undefined) continue;
       if (!isPlaceholderFor(line, options.cli, found.chatId)) {
         log(`chat pane ${found.pane}: its process is not the placeholder of ${found.chatId}`);
         // Without an answer it can still be: look again.
@@ -327,6 +323,8 @@ async function takeUpPanes(
         continue;
       }
     }
+    // The server can have changed while tmux and `ps` were asked.
+    if (!current()) return true;
     const session = service.restore({ chatId: found.chatId });
     if (session === null) {
       log(`chat pane ${found.pane}: no record of ${found.chatId} on this machine`);

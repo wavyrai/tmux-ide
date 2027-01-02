@@ -6,4 +6,4 @@ export const chatPaneAnswer = (pane: string, pid: number | "dead"): string =>
 export const startsPlaceholder = (args: readonly string[]): boolean =>
   args[0] === "split-window" ||
   args[0] === "new-window" ||
-  args.some((arg) => arg.includes("respawn-pane"));
+  args.some((arg) => arg.includes("respawn-pane") && arg.includes("chat #{session_id}"));

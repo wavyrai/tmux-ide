@@ -450,6 +450,29 @@ describe("a tmux that does not answer about a chat (#1238)", () => {
     expect(b.runtime.panes.trackedChats()).toEqual([]);
   });
 
+  it("ends the agent when the server is replaced and the old one never answers", async () => {
+    const [old, next] = [fakeServer("1:100"), fakeServer("2:200")];
+    const b = await bench(old);
+    old.instead = (args) =>
+      startsPlaceholder(args)
+        ? b.runtime.useServer(next.tmux).then(() => Promise.reject(SILENT))
+        : null;
+    expect(await b.chat()).toMatchObject({ ok: false });
+    expect(b.service.list()).toEqual([]);
+  });
+
+  it("keeps no chat that it finds on a server that was replaced meanwhile", async () => {
+    const u = await unsettled();
+    const next = fakeServer("2:200");
+    u.find("%7\n");
+    const before = u.server.instead;
+    u.server.instead = (args) =>
+      looksForPane(args) ? u.runtime.useServer(next.tmux).then(() => before(args)!) : before(args);
+    await expect(u.create("op-2")).resolves.not.toMatchObject({ chatId: u.chatId });
+    expect(u.runtime.panes.trackedPane(u.chatId)).toBeUndefined();
+    expect(u.service.get(u.chatId)).toBeNull();
+  });
+
   it("stops without waiting for a pane that tmux does not make", async () => {
     const server = fakeServer("1:100");
     const b = await bench(server);
@@ -506,6 +529,41 @@ describe("a tmux that does not answer about a chat (#1238)", () => {
       expect(b.service.get(chatId)).toBeNull();
       await vi.waitFor(() => expect(b.runtime.panes.trackedPane(chatId)).toBe("%7"), 5_000);
       expect(looks).toBe(2);
+    });
+
+    it("without touching the ones that are up already", async () => {
+      const { dir, server, chatId, line } = await left();
+      const a = await bench(server, dir, { commandLine: () => line, socketPath: join(dir, "x") });
+      server.instead = (args) =>
+        startsPlaceholder(args) ? Promise.resolve(chatPaneAnswer("%8", 5252)) : null;
+      const other = await a.chat();
+      if (!other.ok) throw new Error(other.reason);
+      await a.runtime.dispose();
+      const option = formatChatOption({ pid: 5252, chatId: other.chatId, harness: "custom" });
+      server.panes += `%8\t0\t5252\t${option}\n`;
+      let looks = 0;
+      const b = await bench(null, dir, {
+        commandLine: (pid) => {
+          if (pid === 4242) return line;
+          return (looks += 1) === 1 ? null : line.replace(chatId, other.chatId);
+        },
+      });
+      await b.runtime.useServer(server.tmux);
+      const first = b.service.get(chatId);
+      const track = vi.spyOn(b.runtime.panes, "track");
+      await vi.waitFor(() => expect(b.runtime.panes.trackedPane(other.chatId)).toBe("%8"), 5_000);
+      expect(track).toHaveBeenCalledOnce();
+      expect(b.service.get(chatId)).toBe(first);
+    });
+
+    it("and asks no more once the daemon stops", async () => {
+      const { dir, server } = await left();
+      server.instead = (args) => (listing(args) ? Promise.reject(SILENT) : null);
+      const b = await bench(server, dir);
+      await b.runtime.dispose();
+      server.calls.length = 0;
+      await new Promise((resolve) => setTimeout(resolve, 1_300));
+      expect(server.calls).toEqual([]);
     });
 
     it("only from the server that the daemon still has", async () => {
