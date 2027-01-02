@@ -89,6 +89,8 @@ export interface NativeTmuxServerOwnerOptions {
   readonly stateDirectory: string;
   readonly webSocketUrl: string;
   readonly nativeServerIdentity?: NativeTmuxServerIdentity;
+  /** Aborted when the daemon stops before this owner is there. */
+  readonly signal?: AbortSignal;
   /** Names each step of this owner's teardown for the daemon's stop diagnostics. */
   readonly trackTeardown?: TrackTeardownStep;
 }
@@ -260,21 +262,25 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     listSessions: () => [],
   });
   const sessionMutationFence = createTmuxSessionMutationFence();
-  const generationRun = sessionMutationFence.wrap(
-    createServerGenerationFencedTmuxRunner(authority, options.nativeServerIdentity),
-  );
-  requireSupportedTmuxVersion(generationRun(["display-message", "-p", "#{version}"]));
-  const identityParts = generationRun(["display-message", "-p", "#{pid}\t#{start_time}"]).split(
-    "\t",
-  );
-  const nativeServerIdentity = options.nativeServerIdentity ?? {
-    pid: identityParts[0]!,
-    startTime: identityParts[1]!,
-  };
+  let nativeServerIdentity = options.nativeServerIdentity;
+  if (!nativeServerIdentity) {
+    const ask = createPinnedWorkspaceTmuxAsyncRunner(authority);
+    const answer = await ask(["display-message", "-p", "#{pid}\t#{start_time}"], options.signal);
+    const [pid = "", startTime = ""] = answer.split("\t");
+    nativeServerIdentity = { pid, startTime };
+  }
   const generationRunAsync = createServerGenerationFencedTmuxAsyncRunner(
     authority,
     nativeServerIdentity,
   );
+  requireSupportedTmuxVersion(
+    await generationRunAsync(["display-message", "-p", "#{version}"], options.signal),
+  );
+  /** For the chats and the pane credentials, until they don't block any more (#1238). */
+  const generationRun = sessionMutationFence.wrap(
+    createServerGenerationFencedTmuxRunner(authority, nativeServerIdentity),
+  );
+  const fencedRunAsync = sessionMutationFence.wrapAsync(generationRunAsync);
   const orphanWatch = createOrphanedControlClientWatch({
     selector: authority.socketSelector,
     serverId: options.serverId,
@@ -290,7 +296,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     registry: workspaceRegistry,
     tmuxAuthority: authority,
     io: {
-      runTmux: generationRun,
+      runTmux: (args, output) => fencedRunAsync(args, undefined, output),
       paneTmux,
       runAuthoredNative: createAuthoredNativeCommandRunner({
         environmentId: options.environmentId,
@@ -399,7 +405,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
               resolveSession: (name) => workspaceRegistry.get(name)?.sessionName ?? null,
               runNative: createGuardedNativeSplitResize({
                 observation: () => observationSelector,
-                runPinnedTmux: generationRun,
+                runPinnedTmux: fencedRunAsync,
               }),
             },
             operationId,
@@ -454,13 +460,13 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
       splitLayoutEpoch: () => observationSelector.nativeServerEpoch,
       splitLayoutPrepare: createNativeSplitReadiness({
         observation: () => observationSelector ?? null,
-        runPinnedTmux: generationRun,
+        runPinnedTmux: fencedRunAsync,
       }),
       splitLayoutCapability: createNativeSplitCapabilityProbe({
         observation: () => observationSelector ?? null,
-        runPinnedTmux: generationRun,
+        runPinnedTmux: fencedRunAsync,
       }),
-      splitLayoutStock: createStockSplitProbe({ runPinnedTmux: generationRun }),
+      splitLayoutStock: createStockSplitProbe({ runPinnedTmux: fencedRunAsync }),
       createOwnedViewerAdapter: createOwnedViewerAdapterFactory({
         environmentId: options.environmentId,
         serverScope: { serverId: options.serverId, generation },
@@ -672,6 +678,8 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
       ];
     },
   });
+  const giveUp = () => terminalInventoryRuntime.dispose();
+  options.signal?.addEventListener("abort", giveUp);
   try {
     await terminalInventoryRuntime.whenReady();
     await catalog();
@@ -690,9 +698,12 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     await observationSelector.start();
     observerStarted ??= observer.start();
     await observerStarted;
+    options.signal?.throwIfAborted();
   } catch (error) {
     await dispose();
     throw error;
+  } finally {
+    options.signal?.removeEventListener("abort", giveUp);
   }
   return {
     readServerVersion: async (signal?: AbortSignal) => {

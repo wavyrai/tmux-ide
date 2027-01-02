@@ -2,7 +2,7 @@ import { withBundledTmuxResources } from "../../lib/bundled-tmux.ts";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { boundedTmuxRead } from "../../lib/bounded-tmux-read.ts";
 import { defaultNodePtyAdapter } from "../NodePtyAdapter.ts";
 import type { PtyAdapter, PtyBoundedInput, PtyExitEvent, PtyProcess } from "../PtyAdapter.ts";
 import {
@@ -70,8 +70,9 @@ export interface PtyTmuxAttachmentLauncherOptions {
       readonly cwd: string;
       readonly env: NodeJS.ProcessEnv;
       readonly timeoutMs: number;
+      readonly signal?: AbortSignal;
     },
-  ) => string | Buffer;
+  ) => string | Buffer | Promise<string | Buffer>;
   readonly tmuxExecutable?: string;
   readonly environment?: NodeJS.ProcessEnv;
   readonly readinessTimeoutMs?: number;
@@ -191,35 +192,28 @@ function productionProofRunner(
   tmuxExecutable: string,
   trustedCwd: string,
   environment: NodeJS.ProcessEnv,
-  execute: (
-    executable: string,
-    argv: readonly string[],
-    options: {
-      readonly cwd: string;
-      readonly env: NodeJS.ProcessEnv;
-      readonly timeoutMs: number;
-    },
-  ) => string | Buffer = (executable, argv, options) =>
-    execFileSync(executable, [...argv], {
-      cwd: options.cwd,
-      encoding: "utf8",
+  execute: NonNullable<PtyTmuxAttachmentLauncherOptions["proofCommandExecutor"]> = (
+    executable,
+    argv,
+    options,
+  ) =>
+    boundedTmuxRead(executable, argv, {
       env: options.env,
+      signal: options.signal,
+      timeoutMs: options.timeoutMs,
       maxBuffer: MAX_PROOF_OUTPUT_BYTES,
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: options.timeoutMs,
-      // On Linux, SIGTERM doesn't end a tmux that waits for the connection (#1267).
-      killSignal: "SIGKILL",
     }),
   timeoutMs = DEFAULT_READINESS_TIMEOUT_MS,
 ): TmuxAttachmentCommandRunner {
   return {
-    run(command) {
+    async run(command, signal) {
       if (command.executable !== "tmux") return { status: "failed" };
       try {
-        const stdout = execute(tmuxExecutable, ["-u", ...command.argv], {
+        const stdout = await execute(tmuxExecutable, command.argv, {
           cwd: trustedCwd,
           env: { ...environment },
           timeoutMs,
+          signal,
         });
         return { status: "ok", stdout: String(stdout) };
       } catch (error) {
@@ -449,7 +443,7 @@ export class PtyTmuxAttachmentLauncher implements TmuxAttachmentClientTransport 
       this.#fail(state);
     } else {
       const deadline = this.#now() + this.#timeoutMs;
-      queueMicrotask(() => this.#pollReadiness(state!, deadline));
+      queueMicrotask(() => void this.#pollReadiness(state!, deadline));
     }
 
     return {
@@ -593,13 +587,18 @@ export class PtyTmuxAttachmentLauncher implements TmuxAttachmentClientTransport 
     }
   }
 
-  #pollReadiness(state: OwnedAttempt, deadline: number): void {
+  async #pollReadiness(state: OwnedAttempt, deadline: number): Promise<void> {
     if (state.closed || state.outcomeSettled) return;
     if (this.#now() >= deadline) {
       this.#fail(state);
       return;
     }
-    const proof = this.#proveAttached(state);
+    const asking = new AbortController();
+    state.cancelPoll = () => asking.abort();
+    const proof = await this.#proveAttached(state, asking.signal);
+    // It ended, or was given up, while tmux was asked.
+    if (state.closed || state.outcomeSettled) return;
+    state.cancelPoll = null;
     if (proof === "attached") {
       try {
         state.process.pause();
@@ -625,12 +624,15 @@ export class PtyTmuxAttachmentLauncher implements TmuxAttachmentClientTransport 
       return;
     }
     state.cancelPoll = this.#schedule(
-      () => this.#pollReadiness(state, deadline),
+      () => void this.#pollReadiness(state, deadline),
       this.#pollIntervalMs,
     );
   }
 
-  #proveAttached(state: OwnedAttempt): "attached" | "pending" | "view-proof-mismatch" | "failed" {
+  async #proveAttached(
+    state: OwnedAttempt,
+    signal: AbortSignal,
+  ): Promise<"attached" | "pending" | "view-proof-mismatch" | "failed"> {
     const exactTarget = `=${state.viewSessionName}`;
     const proofTarget = `${exactTarget}:${state.expectedWindowId}.${state.expectedPaneId}`;
     // Window-as-unit launch proof (m41 attach-2): window_id + single-window
@@ -648,6 +650,7 @@ export class PtyTmuxAttachmentLauncher implements TmuxAttachmentClientTransport 
       executable: "tmux",
       argv: [
         ...this.#socketArgv,
+        "-N",
         "if-shell",
         "-F",
         "-t",
@@ -665,7 +668,7 @@ export class PtyTmuxAttachmentLauncher implements TmuxAttachmentClientTransport 
     };
     let result: TmuxAttachmentCommandResult;
     try {
-      result = this.#proofRunner.run(command);
+      result = await this.#proofRunner.run(command, signal);
     } catch {
       return "failed";
     }

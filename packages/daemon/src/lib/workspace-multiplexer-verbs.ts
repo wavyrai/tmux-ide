@@ -36,7 +36,7 @@ import {
   type WindowLinkTarget,
   type WindowLinkTopology,
 } from "@tmux-ide/contracts";
-import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
+import { exactTargetAsync } from "@tmux-ide/tmux-bridge/session-target";
 
 import { paneSendKinds, paneSendParts } from "./pane-send-text.ts";
 import { noInputMessage } from "./pane-no-input.ts";
@@ -54,7 +54,6 @@ import {
 } from "./pane-split-command.ts";
 import {
   createPinnedWorkspaceTmuxAsyncRunner,
-  createPinnedWorkspaceTmuxRunner,
   resolveWorkspacePaneTmuxAuthority,
   semanticPaneIdForOperation,
   type WorkspacePaneTmuxAuthority,
@@ -416,7 +415,10 @@ export interface WorkspaceMultiplexerIo {
   ) => Promise<{ readonly output: string } | null>;
   /** For everything that must not block the daemon. */
   readonly paneTmux: PaneTmux;
-  readonly runTmux: (args: readonly string[], options?: WorkspaceTmuxRunOptions) => string;
+  readonly runTmux: (
+    args: readonly string[],
+    options?: WorkspaceTmuxRunOptions,
+  ) => string | Promise<string>;
   readonly canonicalProjectDir: (path: string) => string;
 }
 
@@ -469,10 +471,11 @@ export class WorkspaceMultiplexerAuthority {
     this.#registry = options.registry ?? getDefaultWorkspaceRegistry();
     const authority = () => options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority();
     const { runTmux, paneTmux } = options.io ?? {};
+    const ownRun = runTmux ? null : createPinnedWorkspaceTmuxAsyncRunner(authority());
     this.#io = {
       ...DEFAULT_IO,
       ...options.io,
-      runTmux: runTmux ?? createPinnedWorkspaceTmuxRunner(authority()),
+      runTmux: runTmux ?? ((args, output) => ownRun!(args, undefined, output)),
       paneTmux:
         paneTmux ??
         createPaneTmux({
@@ -1576,26 +1579,26 @@ export class WorkspaceMultiplexerAuthority {
     };
   }
 
-  #select(
+  async #select(
     intent: Extract<WorkspaceMultiplexerIntent, { verb: "workspace.pane.select" }>,
     sessionName: string,
     envelope: { operationId: string; daemonInstanceId: string; workspaceName: string },
     timing?: WorkspaceMultiplexerOperationTiming,
-  ): WorkspaceMultiplexerMutationResult {
+  ): Promise<WorkspaceMultiplexerMutationResult> {
     if (intent.windowLink)
       throw new WorkspaceMultiplexerError("workspace_unavailable", {
         reason: "window_link_authority_required",
       });
-    const timed = <T>(operation: string, run: () => T): T => {
-      if (!timing) return run();
+    const timed = async <T>(operation: string, run: () => T): Promise<Awaited<T>> => {
+      if (!timing) return await run();
       let startedAtMicros: number;
       try {
         startedAtMicros = timing.nowMicros();
       } catch {
-        return run();
+        return await run();
       }
       try {
-        return run();
+        return await run();
       } finally {
         try {
           timing.record(operation, startedAtMicros, timing.nowMicros());
@@ -1604,10 +1607,10 @@ export class WorkspaceMultiplexerAuthority {
         }
       }
     };
-    const cached = timed("semantic-pane-inventory-lookup", () =>
+    const cached = await timed("semantic-pane-inventory-lookup", () =>
       this.#paneIdentityCache.get(sessionName)?.get(intent.semanticPaneId),
     );
-    const pane = timed("semantic-pane-resolution", () => cached);
+    const pane = await timed("semantic-pane-resolution", () => cached);
     if (!pane) {
       throw new WorkspaceMultiplexerError("workspace_unavailable", {
         operationId: envelope.operationId,
@@ -1630,7 +1633,7 @@ export class WorkspaceMultiplexerAuthority {
       semanticMatchPaneIdsFormat,
     ].join("\t");
     const selectCommand = `select-window -t ${pane.windowId} ; select-pane -t ${pane.paneId}`;
-    const observations = timed("tmux-selection-effect-proof", () =>
+    const observations = await timed("tmux-selection-effect-proof", async () =>
       this.#io.runTmux([
         "display-message",
         "-p",
@@ -1937,15 +1940,15 @@ export class WorkspaceMultiplexerAuthority {
    * frame that arrives a moment later, which is the class of divergence this
    * whole view exists to remove.
    */
-  #resize(
+  async #resize(
     intent: Extract<WorkspaceMultiplexerIntent, { verb: "workspace.pane.resize" }>,
     sessionName: string,
     envelope: { operationId: string; daemonInstanceId: string; workspaceName: string },
-  ): WorkspaceMultiplexerMutationResult {
-    const target = exactTarget((args) => this.#io.runTmux(args), sessionName);
+  ): Promise<WorkspaceMultiplexerMutationResult> {
+    const target = await exactTargetAsync(async (args) => this.#io.runTmux(args), sessionName);
     const steps = this.#resizeSteps(intent, target, envelope);
     let next = steps.next();
-    while (!next.done) next = steps.next(this.#io.runTmux(next.value));
+    while (!next.done) next = steps.next(await this.#io.runTmux(next.value));
     return next.value;
   }
 

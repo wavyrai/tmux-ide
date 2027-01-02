@@ -162,7 +162,6 @@ import {
   type FleetSessionFacts,
   type SessionsReader,
 } from "../command-center/discovery.ts";
-import { readCatalogFleet } from "./catalog-fleet-read.ts";
 import { WorkspaceOpenAuthority, WorkspaceOpenError } from "./workspace-open.ts";
 import { WorkspacePromotionAuthority, WorkspacePromotionError } from "./workspace-promotion.ts";
 import { WorkspaceOpenHandoffCoordinator } from "./workspace-open-handoff.ts";
@@ -1368,6 +1367,7 @@ async function startEmbeddedDaemonGeneration(
     const fleetFactsTmuxRunner = initialNativeServerIdentity
       ? createServerGenerationFencedTmuxAsyncRunner(tmuxAuthority, initialNativeServerIdentity)
       : createPinnedWorkspaceTmuxAsyncRunner(tmuxAuthority);
+    const fencedTmuxAsyncRunner = sessionMutationFence.wrapAsync(fleetFactsTmuxRunner);
     // Where the event reader reads. It follows the daemon's own server (#1125).
     let eventsServer: Pick<BuiltTmuxServerOwner["tmux"], "runAsync"> & {
       readonly identity: BuiltTmuxServerOwner["tmux"]["identity"] | undefined;
@@ -1469,10 +1469,7 @@ async function startEmbeddedDaemonGeneration(
       registry: workspaceRegistry,
       tmuxAuthority,
       io: {
-        runTmux: sessionTmuxRun(
-          sessionMutationFence.wrapAsync(fleetFactsTmuxRunner),
-          sessionReads.signal,
-        ),
+        runTmux: sessionTmuxRun(fencedTmuxAsyncRunner, sessionReads.signal),
       },
     });
     // Agent chats as tmux panes (#893). Chats whose panes survived the last
@@ -1587,7 +1584,7 @@ async function startEmbeddedDaemonGeneration(
       ...(initialTmuxProof
         ? {
             io: {
-              runTmux: nativeGenerationTmuxRunner,
+              runTmux: (args, output) => fencedTmuxAsyncRunner(args, undefined, output),
               paneTmux,
               runAuthoredNative: async (request) => authoredNativeRunner?.(request) ?? null,
             },
@@ -1768,7 +1765,7 @@ async function startEmbeddedDaemonGeneration(
               resolveSession: (name) => workspaceRegistry.get(name)?.sessionName ?? null,
               runNative: createGuardedNativeSplitResize({
                 observation: () => observationSelector,
-                runPinnedTmux: nativeGenerationTmuxRunner,
+                runPinnedTmux: fencedTmuxAsyncRunner,
               }),
             },
             operationId,
@@ -1917,14 +1914,14 @@ async function startEmbeddedDaemonGeneration(
           splitLayoutEpoch: () => observationSelector?.nativeServerEpoch ?? null,
           splitLayoutPrepare: createNativeSplitReadiness({
             observation: () => observationSelector ?? null,
-            runPinnedTmux: nativeGenerationTmuxRunner,
+            runPinnedTmux: fencedTmuxAsyncRunner,
           }),
           splitLayoutCapability: createNativeSplitCapabilityProbe({
             observation: () => observationSelector ?? null,
-            runPinnedTmux: nativeGenerationTmuxRunner,
+            runPinnedTmux: fencedTmuxAsyncRunner,
           }),
           splitLayoutStock: createStockSplitProbe({
-            runPinnedTmux: nativeGenerationTmuxRunner,
+            runPinnedTmux: fencedTmuxAsyncRunner,
           }),
           createOwnedViewerAdapter: () => ownedViewerFactory?.(),
           nativeServerIdentity: initialNativeServerIdentity,
@@ -2602,18 +2599,10 @@ async function startEmbeddedDaemonGeneration(
                 ) ?? null)
               : null;
           const epoch = () => observationSelector?.nativeServerEpoch ?? null;
-          // Same pinned server generation either way. Outside a session
-          // mutation the read must not block the event loop: every concurrent
-          // catalog request queued behind its spawnSync (#709). Inside one,
-          // keep the fenced synchronous runner the mutation relies on.
-          const fleet = await readCatalogFleet(
+          // Inside a session mutation the fence checks that session with each read.
+          const fleet = await readAdoptedFleetAsync(
             workspaceRegistry,
-            {
-              fence: sessionMutationFence,
-              fencedSync: (args) => nativeGenerationTmuxRunner(args, { inventory: true }),
-              generationFencedAsync: (args) =>
-                fleetFactsTmuxRunner(args, undefined, { inventory: true }),
-            },
+            (args) => fencedTmuxAsyncRunner(args, undefined, { inventory: true }),
             endpoint,
             epoch,
           );

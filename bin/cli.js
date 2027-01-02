@@ -35219,10 +35219,11 @@ var init_workspace_multiplexer_verbs = __esm({
         this.#registry = options.registry ?? getDefaultWorkspaceRegistry();
         const authority2 = () => options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority();
         const { runTmux: runTmux2, paneTmux } = options.io ?? {};
+        const ownRun = runTmux2 ? null : createPinnedWorkspaceTmuxAsyncRunner(authority2());
         this.#io = {
           ...DEFAULT_IO2,
           ...options.io,
-          runTmux: runTmux2 ?? createPinnedWorkspaceTmuxRunner(authority2()),
+          runTmux: runTmux2 ?? ((args, output) => ownRun(args, void 0, output)),
           paneTmux: paneTmux ?? createPaneTmux({
             // A given runner decides the server: never go to another one beside it.
             run: runTmux2 ? async (args, _signal, output) => runTmux2(args, output) : createPinnedWorkspaceTmuxAsyncRunner(authority2()),
@@ -36111,21 +36112,21 @@ var init_workspace_multiplexer_verbs = __esm({
           zoomed
         };
       }
-      #select(intent, sessionName, envelope, timing) {
+      async #select(intent, sessionName, envelope, timing) {
         if (intent.windowLink)
           throw new WorkspaceMultiplexerError("workspace_unavailable", {
             reason: "window_link_authority_required"
           });
-        const timed = (operation, run2) => {
-          if (!timing) return run2();
+        const timed = async (operation, run2) => {
+          if (!timing) return await run2();
           let startedAtMicros;
           try {
             startedAtMicros = timing.nowMicros();
           } catch {
-            return run2();
+            return await run2();
           }
           try {
-            return run2();
+            return await run2();
           } finally {
             try {
               timing.record(operation, startedAtMicros, timing.nowMicros());
@@ -36133,11 +36134,11 @@ var init_workspace_multiplexer_verbs = __esm({
             }
           }
         };
-        const cached2 = timed(
+        const cached2 = await timed(
           "semantic-pane-inventory-lookup",
           () => this.#paneIdentityCache.get(sessionName)?.get(intent.semanticPaneId)
         );
-        const pane = timed("semantic-pane-resolution", () => cached2);
+        const pane = await timed("semantic-pane-resolution", () => cached2);
         if (!pane) {
           throw new WorkspaceMultiplexerError("workspace_unavailable", {
             operationId: envelope.operationId,
@@ -36160,9 +36161,9 @@ var init_workspace_multiplexer_verbs = __esm({
           semanticMatchPaneIdsFormat
         ].join("	");
         const selectCommand = `select-window -t ${pane.windowId} ; select-pane -t ${pane.paneId}`;
-        const observations = timed(
+        const observations = await timed(
           "tmux-selection-effect-proof",
-          () => this.#io.runTmux([
+          async () => this.#io.runTmux([
             "display-message",
             "-p",
             "-t",
@@ -36411,11 +36412,11 @@ var init_workspace_multiplexer_verbs = __esm({
        * frame that arrives a moment later, which is the class of divergence this
        * whole view exists to remove.
        */
-      #resize(intent, sessionName, envelope) {
-        const target2 = exactTarget((args) => this.#io.runTmux(args), sessionName);
+      async #resize(intent, sessionName, envelope) {
+        const target2 = await exactTargetAsync(async (args) => this.#io.runTmux(args), sessionName);
         const steps = this.#resizeSteps(intent, target2, envelope);
         let next = steps.next();
-        while (!next.done) next = steps.next(this.#io.runTmux(next.value));
+        while (!next.done) next = steps.next(await this.#io.runTmux(next.value));
         return next.value;
       }
       *#resizeSteps(intent, sessionTarget3, envelope) {
@@ -36649,7 +36650,7 @@ function createGuardedNativeSplitResize(options) {
     if (!supported()) return { status: "refused", reason: "unsupported" };
     let mutationDispatched = false;
     let authorityRetired = false;
-    const result2 = await resizeNativeSplit(input, (command4) => {
+    const result2 = await resizeNativeSplit(input, async (command4) => {
       const probe = command4.length === 2 && command4[1] === "-V";
       const operationId = probe ? randomUUID15() : captured.operationId;
       const args = [
@@ -36672,7 +36673,7 @@ function createGuardedNativeSplitResize(options) {
         throw new Error("Split resize authority retired");
       }
       if (!probe) mutationDispatched = true;
-      const raw = options.runPinnedTmux(args, { preserveTrailingNewlines: true });
+      const raw = await options.runPinnedTmux(args, void 0, { preserveTrailingNewlines: true });
       if (Buffer.byteLength(raw, "utf8") > 16 * 1024 + 2050)
         throw new Error("Split resize response exceeds bounds");
       return decodeNativeOperationInvocation(raw, {
@@ -79745,11 +79746,10 @@ function canonicalPlanFor(operation) {
     throw new TmuxAttachmentViewExecutorError("invalid-request");
   }
 }
-var MAX_TMUX_OUTPUT_BYTES, MAX_ENUMERATED_VIEWS, MAX_ENUMERATED_WINDOWS_PER_VIEW, MAX_WINDOW_PANES, MAX_MARKER_OUTPUT_ROWS, RuntimeSessionIdSchemaZ3, RuntimeWindowIdSchemaZ3, RuntimePaneIdSchemaZ3, MarkerPattern, ViewNamePattern, TmuxAttachmentClientTransportError, SOURCE_PROOF_MISMATCH_SENTINEL, ERROR_MESSAGES4, TmuxAttachmentViewExecutorError, TmuxAttachmentOperationSerializer, productionRunner, TmuxAttachmentClientTransportInputSchemaZ, TmuxAttachmentViewExecutor;
+var MAX_TMUX_OUTPUT_BYTES, MAX_ENUMERATED_VIEWS, MAX_ENUMERATED_WINDOWS_PER_VIEW, MAX_WINDOW_PANES, MAX_MARKER_OUTPUT_ROWS, RuntimeSessionIdSchemaZ3, RuntimeWindowIdSchemaZ3, RuntimePaneIdSchemaZ3, MarkerPattern, ViewNamePattern, TmuxAttachmentClientTransportError, SOURCE_PROOF_MISMATCH_SENTINEL, ERROR_MESSAGES4, TmuxAttachmentViewExecutorError, TmuxAttachmentOperationSerializer, TmuxAttachmentClientTransportInputSchemaZ, TmuxAttachmentViewExecutor;
 var init_tmux_view_executor = __esm({
   "packages/daemon/src/terminal/attachments/tmux-view-executor.ts"() {
     "use strict";
-    init_src();
     init_src2();
     init_grouped_tmux();
     MAX_TMUX_OUTPUT_BYTES = 128 * 1024;
@@ -79802,26 +79802,6 @@ var init_tmux_view_executor = __esm({
         return this.#tail;
       }
     };
-    productionRunner = {
-      run(command4) {
-        try {
-          const stdout = runTmux(["-u", ...command4.argv], {
-            encoding: "utf8",
-            maxBuffer: MAX_TMUX_OUTPUT_BYTES,
-            stdio: ["ignore", "pipe", "pipe"]
-          });
-          return { status: "ok", stdout: String(stdout) };
-        } catch (error) {
-          if (error instanceof TmuxError && error.code === "SESSION_NOT_FOUND") {
-            return { status: "not-found" };
-          }
-          if (error instanceof TmuxError && error.code === "ENVIRONMENT_VARIABLE_NOT_FOUND") {
-            return { status: "variable-not-found" };
-          }
-          return { status: "failed" };
-        }
-      }
-    };
     TmuxAttachmentClientTransportInputSchemaZ = z123.object({
       operation: z123.enum(["attach", "recover"]),
       identity: z123.object({
@@ -79844,8 +79824,8 @@ var init_tmux_view_executor = __esm({
       #clientTransport;
       #operationSerializer;
       #now;
-      constructor(options = {}) {
-        this.#runner = options.runner ?? productionRunner;
+      constructor(options) {
+        this.#runner = options.runner;
         this.#clientTransport = options.clientTransport ?? null;
         this.#operationSerializer = options.operationSerializer ?? new TmuxAttachmentOperationSerializer();
         this.#now = options.now ?? Date.now;
@@ -79861,12 +79841,12 @@ var init_tmux_view_executor = __esm({
           () => this.#enumerateMarkedViews(prefix, markerEnvironment)
         );
       }
-      #command(command4, options = {}) {
+      async #command(command4, options = {}) {
         if (command4.executable !== "tmux") {
           throw new TmuxAttachmentViewExecutorError("invalid-request");
         }
         try {
-          const result2 = this.#runner.run({ executable: "tmux", argv: [...command4.argv] });
+          const result2 = await this.#runner.run({ executable: "tmux", argv: [...command4.argv] });
           if (result2.status === "ok") boundedOutput(result2.stdout);
           if (!["ok", "not-found", "variable-not-found", "failed"].includes(result2.status) || result2.status === "variable-not-found" && !options.allowVariableNotFound) {
             throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
@@ -79915,19 +79895,19 @@ var init_tmux_view_executor = __esm({
           throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
         }
       }
-      #viewExists(exactTarget2) {
-        const result2 = this.#command(tmux4(["has-session", "-t", exactTarget2]));
+      async #viewExists(exactTarget2) {
+        const result2 = await this.#command(tmux4(["has-session", "-t", exactTarget2]));
         if (result2.status === "not-found") return false;
         if (result2.status === "failed") {
           throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
         }
         return true;
       }
-      #sessionMarker(sessionId) {
+      async #sessionMarker(sessionId) {
         if (!RuntimeSessionIdSchemaZ3.safeParse(sessionId).success) {
           throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
         }
-        const result2 = this.#command(
+        const result2 = await this.#command(
           tmux4(["show-environment", "-t", sessionId, GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT]),
           { allowVariableNotFound: true }
         );
@@ -79943,8 +79923,10 @@ var init_tmux_view_executor = __esm({
         }
         return rows[0].slice(assignmentPrefix.length);
       }
-      #marker(exactTarget2) {
-        const result2 = this.#command(tmux4(["list-panes", "-t", exactTarget2, "-F", "#{session_id}"]));
+      async #marker(exactTarget2) {
+        const result2 = await this.#command(
+          tmux4(["list-panes", "-t", exactTarget2, "-F", "#{session_id}"])
+        );
         if (result2.status === "not-found") return null;
         if (result2.status === "failed") {
           throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
@@ -79955,8 +79937,10 @@ var init_tmux_view_executor = __esm({
         }
         return this.#sessionMarker(sessionIds[0]);
       }
-      #windowIds(exactTarget2) {
-        const result2 = this.#command(tmux4(["list-windows", "-t", exactTarget2, "-F", "#{window_id}"]));
+      async #windowIds(exactTarget2) {
+        const result2 = await this.#command(
+          tmux4(["list-windows", "-t", exactTarget2, "-F", "#{window_id}"])
+        );
         if (result2.status === "not-found") return null;
         if (result2.status === "failed") {
           throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
@@ -79976,8 +79960,8 @@ var init_tmux_view_executor = __esm({
        * returned guard targets that pane (else the first pane). The guard `format`
        * is window-level and no longer gates on `window_panes == 1`.
        */
-      #viewServerGuard(exactTarget2, expectedMarker, expectedWindowId, expectedPaneId) {
-        const result2 = this.#command(
+      async #viewServerGuard(exactTarget2, expectedMarker, expectedWindowId, expectedPaneId) {
+        const result2 = await this.#command(
           tmux4([
             "list-panes",
             "-t",
@@ -80017,7 +80001,7 @@ var init_tmux_view_executor = __esm({
           return null;
         }
         const sessionId = [...sessionIds][0];
-        if (this.#sessionMarker(sessionId) !== expectedMarker) return null;
+        if (await this.#sessionMarker(sessionId) !== expectedMarker) return null;
         const targetPaneId = expectedPaneId ?? paneIds[0];
         if (!paneIds.includes(targetPaneId)) return null;
         return {
@@ -80028,20 +80012,20 @@ var init_tmux_view_executor = __esm({
           format: `#{&&:#{==:#{session_id},${sessionId}},#{&&:#{==:#{window_id},${expectedWindowId}},#{&&:#{==:#{session_windows},1},#{==:#{${GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT}},${expectedMarker}}}}}`
         };
       }
-      #guardedCleanup(cleanup) {
+      async #guardedCleanup(cleanup) {
         const identity4 = parseCleanupIdentity(cleanup);
-        if (!this.#viewExists(identity4.exactTarget)) return "absent";
-        const marker = this.#marker(identity4.exactTarget);
+        if (!await this.#viewExists(identity4.exactTarget)) return "absent";
+        const marker = await this.#marker(identity4.exactTarget);
         if (marker === null) {
-          return this.#viewExists(identity4.exactTarget) ? "ownership-mismatch" : "absent";
+          return await this.#viewExists(identity4.exactTarget) ? "ownership-mismatch" : "absent";
         }
         if (marker !== identity4.markerValue) return "ownership-mismatch";
-        const windows = this.#windowIds(identity4.exactTarget);
+        const windows = await this.#windowIds(identity4.exactTarget);
         if (windows === null) return "absent";
         if (windows.length !== 1 || windows[0] !== cleanup.expectedWindowId) {
           return "topology-mismatch";
         }
-        const viewGuard = this.#viewServerGuard(
+        const viewGuard = await this.#viewServerGuard(
           identity4.exactTarget,
           identity4.markerValue,
           cleanup.expectedWindowId
@@ -80049,7 +80033,7 @@ var init_tmux_view_executor = __esm({
         if (!viewGuard) return "topology-mismatch";
         let killed;
         try {
-          killed = this.#command(
+          killed = await this.#command(
             tmux4([
               "if-shell",
               "-F",
@@ -80068,19 +80052,19 @@ var init_tmux_view_executor = __esm({
           throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
         }
         if (boundedOutput(killed.stdout) === VIEW_PROOF_MISMATCH_SENTINEL) {
-          if (this.#marker(identity4.exactTarget) !== identity4.markerValue) {
+          if (await this.#marker(identity4.exactTarget) !== identity4.markerValue) {
             return "ownership-mismatch";
           }
           return "topology-mismatch";
         }
         return "cleaned";
       }
-      #sourceProofMatches(operation) {
+      async #sourceProofMatches(operation) {
         const source = operation.source;
         if (!RuntimeSessionIdSchemaZ3.safeParse(source.sessionId).success || !RuntimeWindowIdSchemaZ3.safeParse(source.windowId).success || !RuntimePaneIdSchemaZ3.safeParse(source.runtimePaneId).success || !Number.isSafeInteger(source.windowPaneCount) || source.windowPaneCount <= 0) {
           throw new TmuxAttachmentViewExecutorError("invalid-request");
         }
-        const result2 = this.#command(
+        const result2 = await this.#command(
           tmux4([
             "list-panes",
             "-t",
@@ -80111,13 +80095,13 @@ var init_tmux_view_executor = __esm({
           (row) => row.sessionId === source.sessionId && row.windowId === source.windowId && row.paneCount === String(rows.length)
         ) && rows.length === source.windowPaneCount && new Set(paneIds).size === paneIds.length && paneIds.includes(source.runtimePaneId);
       }
-      #viewMatchesPlan(plan) {
+      async #viewMatchesPlan(plan) {
         const exactTarget2 = `=${plan.identity.viewSessionName}`;
-        if (!this.#viewExists(exactTarget2)) return null;
-        if (this.#marker(exactTarget2) !== plan.identity.markerValue) return null;
-        const windows = this.#windowIds(exactTarget2);
+        if (!await this.#viewExists(exactTarget2)) return null;
+        if (await this.#marker(exactTarget2) !== plan.identity.markerValue) return null;
+        const windows = await this.#windowIds(exactTarget2);
         if (windows?.length !== 1 || windows[0] !== plan.identity.durableSource.windowId) return null;
-        const guard = this.#viewServerGuard(
+        const guard = await this.#viewServerGuard(
           exactTarget2,
           plan.identity.markerValue,
           plan.identity.durableSource.windowId,
@@ -80125,7 +80109,7 @@ var init_tmux_view_executor = __esm({
         );
         return guard?.paneId === plan.identity.durableSource.runtimePaneId ? guard : null;
       }
-      #runServerGuardedMutation(operation, plan, commands3, viewGuard) {
+      async #runServerGuardedMutation(operation, plan, commands3, viewGuard) {
         const mutation = tmuxCommandListString(commands3);
         const viewGuardedMutation = operation.operation === "create" ? mutation : tmuxCommandString(
           tmux4([
@@ -80150,7 +80134,7 @@ var init_tmux_view_executor = __esm({
         if (operation.operation === "create") {
           let result2;
           try {
-            result2 = this.#command(guarded2);
+            result2 = await this.#command(guarded2);
           } catch {
             throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
           }
@@ -80207,9 +80191,9 @@ var init_tmux_view_executor = __esm({
           }
         );
       }
-      #bestEffortRollbackCreate(plan) {
+      async #bestEffortRollbackCreate(plan) {
         try {
-          this.#guardedCleanup({
+          await this.#guardedCleanup({
             exactViewSessionTarget: `=${plan.identity.viewSessionName}`,
             markerEnvironment: GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT,
             expectedMarkerValue: plan.identity.markerValue,
@@ -80218,34 +80202,34 @@ var init_tmux_view_executor = __esm({
         } catch {
         }
         try {
-          this.#command(plan.create.endEmptyView);
+          await this.#command(plan.create.endEmptyView);
         } catch {
         }
       }
-      #executeGuardedViewOperation(operation) {
+      async #executeGuardedViewOperation(operation) {
         const plan = canonicalPlanFor(operation);
         if (operation.operation !== "create" && !this.#clientTransport) {
           throw new TmuxAttachmentViewExecutorError("attachment-transport-unavailable");
         }
         let viewGuard = null;
         if (operation.operation === "create") {
-          if (this.#viewExists(operation.exactViewSessionTarget)) {
+          if (await this.#viewExists(operation.exactViewSessionTarget)) {
             throw new TmuxAttachmentViewExecutorError("view-state-mismatch");
           }
         } else {
-          viewGuard = this.#viewMatchesPlan(plan);
+          viewGuard = await this.#viewMatchesPlan(plan);
           if (!viewGuard) throw new TmuxAttachmentViewExecutorError("view-state-mismatch");
         }
-        if (!this.#sourceProofMatches(operation)) return "source-proof-mismatch";
+        if (!await this.#sourceProofMatches(operation)) return "source-proof-mismatch";
         if (this.#now() >= operation.deadline) return "lease-expired";
         try {
           switch (operation.operation) {
             case "create":
-              return this.#runServerGuardedMutation(operation, plan, [plan.create.command], null);
+              return await this.#runServerGuardedMutation(operation, plan, [plan.create.command], null);
             case "attach":
-              return this.#runServerGuardedMutation(operation, plan, [plan.attach], viewGuard);
+              return await this.#runServerGuardedMutation(operation, plan, [plan.attach], viewGuard);
             case "recover":
-              return this.#runServerGuardedMutation(
+              return await this.#runServerGuardedMutation(
                 operation,
                 plan,
                 [...plan.recover.reconcile, plan.recover.attach],
@@ -80253,17 +80237,17 @@ var init_tmux_view_executor = __esm({
               );
           }
         } catch (error) {
-          if (operation.operation === "create") this.#bestEffortRollbackCreate(plan);
+          if (operation.operation === "create") await this.#bestEffortRollbackCreate(plan);
           if (error instanceof TmuxAttachmentViewExecutorError) throw error;
           throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
         }
       }
-      #enumerateMarkedViews(prefix, markerEnvironment) {
+      async #enumerateMarkedViews(prefix, markerEnvironment) {
         if (prefix !== GROUPED_TMUX_VIEW_SESSION_PREFIX || markerEnvironment !== GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT) {
           throw new TmuxAttachmentViewExecutorError("invalid-request");
         }
         const separator = "|tmux-ide-view-field-v1|";
-        const result2 = this.#command(
+        const result2 = await this.#command(
           tmux4(["list-sessions", "-F", `#{session_name}${separator}#{session_id}`])
         );
         if (result2.status === "not-found") return [];
@@ -80289,7 +80273,7 @@ var init_tmux_view_executor = __esm({
             throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
           }
           runtimeSessionIds.add(sessionId);
-          const rawMarker = this.#sessionMarker(sessionId);
+          const rawMarker = await this.#sessionMarker(sessionId);
           let markerValue2 = null;
           const markerMatch = rawMarker === null ? null : MarkerPattern.exec(rawMarker);
           if (rawMarker !== null && markerMatch) {
@@ -80311,7 +80295,7 @@ var init_tmux_view_executor = __esm({
         }
         const enumerated = [];
         for (const candidate of found.values()) {
-          const windowIds = this.#windowIds(candidate.identity.exactTarget);
+          const windowIds = await this.#windowIds(candidate.identity.exactTarget);
           if (windowIds === null) continue;
           enumerated.push({
             viewSessionName: candidate.identity.viewSessionName,
@@ -82471,7 +82455,6 @@ var init_NodePtyAdapter = __esm({
 import { accessSync as accessSync8, constants as constants17, realpathSync as realpathSync22, statSync as statSync19 } from "node:fs";
 import { delimiter as delimiter3, isAbsolute as isAbsolute24, join as join45 } from "node:path";
 import { randomUUID as randomUUID34 } from "node:crypto";
-import { execFileSync as execFileSync15 } from "node:child_process";
 function defaultSchedule2(callback, delayMs) {
   const timer = setTimeout(callback, delayMs);
   return () => clearTimeout(timer);
@@ -82532,24 +82515,21 @@ function quoteTmuxArgument(value2) {
 function tmuxCommandString2(argv) {
   return argv.map(quoteTmuxArgument).join(" ");
 }
-function productionProofRunner(tmuxExecutable, trustedCwd, environment, execute2 = (executable, argv, options) => execFileSync15(executable, [...argv], {
-  cwd: options.cwd,
-  encoding: "utf8",
+function productionProofRunner(tmuxExecutable, trustedCwd, environment, execute2 = (executable, argv, options) => boundedTmuxRead(executable, argv, {
   env: options.env,
-  maxBuffer: MAX_PROOF_OUTPUT_BYTES,
-  stdio: ["ignore", "pipe", "pipe"],
-  timeout: options.timeoutMs,
-  // On Linux, SIGTERM doesn't end a tmux that waits for the connection (#1267).
-  killSignal: "SIGKILL"
+  signal: options.signal,
+  timeoutMs: options.timeoutMs,
+  maxBuffer: MAX_PROOF_OUTPUT_BYTES
 }), timeoutMs = DEFAULT_READINESS_TIMEOUT_MS) {
   return {
-    run(command4) {
+    async run(command4, signal) {
       if (command4.executable !== "tmux") return { status: "failed" };
       try {
-        const stdout = execute2(tmuxExecutable, ["-u", ...command4.argv], {
+        const stdout = await execute2(tmuxExecutable, command4.argv, {
           cwd: trustedCwd,
           env: { ...environment },
-          timeoutMs
+          timeoutMs,
+          signal
         });
         return { status: "ok", stdout: String(stdout) };
       } catch (error) {
@@ -82581,6 +82561,7 @@ var init_pty_tmux_attachment_launcher = __esm({
   "packages/daemon/src/terminal/attachments/pty-tmux-attachment-launcher.ts"() {
     "use strict";
     init_bundled_tmux();
+    init_bounded_tmux_read();
     init_NodePtyAdapter();
     init_grouped_tmux();
     init_tmux_view_executor();
@@ -82759,7 +82740,7 @@ var init_pty_tmux_attachment_launcher = __esm({
           this.#fail(state);
         } else {
           const deadline = this.#now() + this.#timeoutMs;
-          queueMicrotask(() => this.#pollReadiness(state, deadline));
+          queueMicrotask(() => void this.#pollReadiness(state, deadline));
         }
         return {
           status: "claimed",
@@ -82883,13 +82864,17 @@ var init_pty_tmux_attachment_launcher = __esm({
           }
         }
       }
-      #pollReadiness(state, deadline) {
+      async #pollReadiness(state, deadline) {
         if (state.closed || state.outcomeSettled) return;
         if (this.#now() >= deadline) {
           this.#fail(state);
           return;
         }
-        const proof = this.#proveAttached(state);
+        const asking2 = new AbortController();
+        state.cancelPoll = () => asking2.abort();
+        const proof = await this.#proveAttached(state, asking2.signal);
+        if (state.closed || state.outcomeSettled) return;
+        state.cancelPoll = null;
         if (proof === "attached") {
           try {
             state.process.pause();
@@ -82915,11 +82900,11 @@ var init_pty_tmux_attachment_launcher = __esm({
           return;
         }
         state.cancelPoll = this.#schedule(
-          () => this.#pollReadiness(state, deadline),
+          () => void this.#pollReadiness(state, deadline),
           this.#pollIntervalMs
         );
       }
-      #proveAttached(state) {
+      async #proveAttached(state, signal) {
         const exactTarget2 = `=${state.viewSessionName}`;
         const proofTarget = `${exactTarget2}:${state.expectedWindowId}.${state.expectedPaneId}`;
         const guard = `#{&&:#{==:#{window_id},${state.expectedWindowId}},#{&&:#{==:#{session_windows},1},#{==:#{${GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT}},${state.markerValue}}}}`;
@@ -82927,6 +82912,7 @@ var init_pty_tmux_attachment_launcher = __esm({
           executable: "tmux",
           argv: [
             ...this.#socketArgv,
+            "-N",
             "if-shell",
             "-F",
             "-t",
@@ -82944,7 +82930,7 @@ var init_pty_tmux_attachment_launcher = __esm({
         };
         let result2;
         try {
-          result2 = this.#proofRunner.run(command4);
+          result2 = await this.#proofRunner.run(command4, signal);
         } catch {
           return "failed";
         }
@@ -83084,22 +83070,10 @@ function canonicalAuthority(input) {
     throw new NativeTerminalAttachmentRuntimeError("invalid-authority");
   }
 }
-function currentSocketArgv(authority2) {
-  return authority2.socketIdentity ? ["-S", revalidateUnixSocketIdentity(authority2.socketIdentity)] : authority2.socketFence?.resolve() ?? authority2.socketArgv;
+async function currentSocketArgv(authority2, signal) {
+  return authority2.socketIdentity ? ["-S", revalidateUnixSocketIdentity(authority2.socketIdentity)] : await authority2.socketFence?.resolveAsync(signal) ?? authority2.socketArgv;
 }
 function defaultCommandExecutor(executable, argv, options) {
-  return runTmuxBinary(executable, [...argv], {
-    cwd: options.cwd,
-    encoding: "utf8",
-    env: options.env,
-    maxBuffer: options.maxBuffer,
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: options.timeoutMs,
-    // On Linux, SIGTERM doesn't end a tmux that waits for the connection (#1267).
-    killSignal: "SIGKILL"
-  });
-}
-function defaultReadCommandExecutor(executable, argv, options) {
   const { select, args } = tmuxCallOf(argv);
   return changeTmuxAsync({ executable, environment: options.env, select }, args, {
     limitMs: options.timeoutMs,
@@ -83115,23 +83089,29 @@ function absentNamedServer(error) {
 }
 function pinnedRunner(authority2, execute2, startupPolicy) {
   return Object.freeze({
-    run(command4) {
-      if (command4.executable !== "tmux") return { status: "failed" };
+    async run(command4, signal) {
+      if (command4.executable !== "tmux" || signal?.aborted) return { status: "failed" };
       try {
         const guarded2 = authority2.nativeServerIdentity ? fenceNativeTmuxCommand(command4.argv, authority2.nativeServerIdentity) : null;
-        const stdout = execute2(
+        const stdout = await execute2(
           authority2.executablePath,
           // `-u`: without it, tmux prints tabs and accents as "_" when no UTF-8 locale is set.
-          [...currentSocketArgv(authority2), "-N", "-u", ...guarded2?.argv ?? command4.argv],
+          [
+            ...await currentSocketArgv(authority2, signal),
+            "-N",
+            "-u",
+            ...guarded2?.argv ?? command4.argv
+          ],
           {
             cwd: authority2.trustedCwd,
             env: authority2.environment,
             maxBuffer: MAX_TMUX_OUTPUT_BYTES2,
-            timeoutMs: TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS
+            timeoutMs: TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS,
+            ...signal ? { signal } : {}
           }
         );
         const value2 = guarded2 ? guarded2.verify(String(stdout)) : String(stdout);
-        authority2.socketFence?.answered();
+        await authority2.socketFence?.answeredAsync(signal);
         if (value2.includes("\0") || Buffer.byteLength(value2, "utf8") > MAX_TMUX_OUTPUT_BYTES2) {
           return { status: "failed" };
         }
@@ -83178,7 +83158,7 @@ function pinnedReadRunner(authority2, execute2) {
         const stdout = await execute2(
           authority2.executablePath,
           [
-            ...authority2.socketFence ? await authority2.socketFence.resolveAsync(signal) : currentSocketArgv(authority2),
+            ...await currentSocketArgv(authority2, signal),
             "-u",
             ...guarded2?.argv ?? command4.argv
           ],
@@ -83670,7 +83650,7 @@ async function enumerateStartupMarkedViews(executor) {
 function createNativeTerminalAttachmentRuntime(options) {
   return new NativeTerminalAttachmentRuntime(options);
 }
-var MAX_TMUX_OUTPUT_BYTES2, MAX_INVENTORY_OUTPUT_BYTES, TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS, STARTUP_ORPHAN_ENUMERATION_ATTEMPTS, MAX_DISCOVERED_WORKSPACES, MAX_DISCOVERED_PANES, MAX_GEOMETRY_CLIENTS, SAFE_SESSION_NAME, SAFE_TERMINAL_VALUE2, SAFE_COLOR_TERMINAL_VALUE, SAFE_LOCALE_VALUE2, INTEGER, VIEW_MISMATCH, SESSION_WIRE_SENTINEL, PANE_WIRE_SENTINEL, WIRE_SEPARATOR, RUNTIME_SESSION_ID, RUNTIME_WINDOW_ID, RUNTIME_PANE_ID2, ERROR_MESSAGES5, refusal, NativeTerminalAttachmentRuntimeError, nativeTerminalAttachmentRuntimeConstructions, SESSION_FORMAT2, PANE_FORMAT, INVENTORY_FENCE_ATTEMPTS, INVENTORY_STALE_RETRIES, settleDelay, SharedReadOutputLimit, TOPOLOGY_PROOF_KEYS, NativeTerminalAttachmentGeometryResolver, WorkspaceTerminalInventoryRuntime, NativeTerminalAttachmentRuntime;
+var MAX_TMUX_OUTPUT_BYTES2, MAX_INVENTORY_OUTPUT_BYTES, TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS, STARTUP_ORPHAN_ENUMERATION_ATTEMPTS, MAX_DISCOVERED_WORKSPACES, MAX_DISCOVERED_PANES, MAX_GEOMETRY_CLIENTS, SAFE_SESSION_NAME, SAFE_TERMINAL_VALUE2, SAFE_COLOR_TERMINAL_VALUE, SAFE_LOCALE_VALUE2, INTEGER, VIEW_MISMATCH, SESSION_WIRE_SENTINEL, PANE_WIRE_SENTINEL, WIRE_SEPARATOR, RUNTIME_SESSION_ID, RUNTIME_WINDOW_ID, RUNTIME_PANE_ID2, ERROR_MESSAGES5, refusal, NativeTerminalAttachmentRuntimeError, nativeTerminalAttachmentRuntimeConstructions, SESSION_FORMAT2, PANE_FORMAT, INVENTORY_FENCE_ATTEMPTS, INVENTORY_STALE_RETRIES, settleDelay, SharedReadOutputLimit, TOPOLOGY_PROOF_KEYS, NativeTerminalAttachmentGeometryResolver, WorkspaceTerminalInventoryRuntime, STOP_LIMIT_MS, NativeTerminalAttachmentRuntime;
 var init_native_runtime = __esm({
   "packages/daemon/src/terminal/attachments/native-runtime.ts"() {
     "use strict";
@@ -83822,7 +83802,7 @@ var init_native_runtime = __esm({
           "-F",
           "client	#{client_pid}	#{session_name}	#{client_width}	#{client_height}"
         ]);
-        const result2 = this.#runner.run({
+        const result2 = await this.#runner.run({
           executable: "tmux",
           argv: [
             "if-shell",
@@ -83879,11 +83859,12 @@ var init_native_runtime = __esm({
       #applicationReads = /* @__PURE__ */ new Map();
       #lifecycle = "initializing";
       #registeredWindows;
+      #stop = new AbortController();
       #disposed = false;
       constructor(options) {
         const authority2 = canonicalAuthority(options.tmuxAuthority);
         const execute2 = options.commandExecutor ?? defaultCommandExecutor;
-        const executeRead = options.readCommandExecutor ?? defaultReadCommandExecutor;
+        const executeRead = options.readCommandExecutor ?? defaultCommandExecutor;
         this.runner = pinnedRunner(authority2, execute2, {
           allowUnavailableDefaultEnumeration: true
         });
@@ -83930,7 +83911,9 @@ var init_native_runtime = __esm({
             );
           }
         });
-        const orphanExecutor = new TmuxAttachmentViewExecutor({ runner: this.runner });
+        const orphanExecutor = new TmuxAttachmentViewExecutor({
+          runner: { run: (command4) => this.runner.run(command4, this.#stop.signal) }
+        });
         this.#orphanBarrier = (options.cleanUpViews === false ? Promise.resolve([]) : enumerateStartupMarkedViews(orphanExecutor)).then(async (candidates) => {
           for (const candidate of candidates) {
             const marker = candidate.markerValue?.match(
@@ -84438,6 +84421,7 @@ var init_native_runtime = __esm({
         if (this.#disposed) return;
         this.#disposed = true;
         this.#lifecycle = "disposed";
+        this.#stop.abort();
         this.#registeredWindows?.dispose();
         this.invalidate();
         this.#stopWorkspaceAddedObserver?.();
@@ -84445,6 +84429,7 @@ var init_native_runtime = __esm({
         this.#stopWorkspaceRemovedObserver?.();
       }
     };
+    STOP_LIMIT_MS = 2e3;
     NativeTerminalAttachmentRuntime = class {
       admission;
       semanticPaneCatalog;
@@ -84466,15 +84451,19 @@ var init_native_runtime = __esm({
       #applicationReads = /* @__PURE__ */ new Map();
       #lifecycle = "initializing";
       #disposePromise = null;
+      #stop = new AbortController();
       constructor(options) {
         nativeTerminalAttachmentRuntimeConstructions += 1;
         const authority2 = canonicalAuthority(options.tmuxAuthority);
         const execute2 = options.commandExecutor ?? defaultCommandExecutor;
-        const executeRead = options.readCommandExecutor ?? defaultReadCommandExecutor;
+        const executeRead = options.readCommandExecutor ?? defaultCommandExecutor;
         const startupPolicy = {
           allowUnavailableDefaultEnumeration: authority2.socketSelector.kind === "name"
         };
-        const runner = options.inventoryRuntime?.runner ?? pinnedRunner(authority2, execute2, startupPolicy);
+        const pinned2 = options.inventoryRuntime?.runner ?? pinnedRunner(authority2, execute2, startupPolicy);
+        const runner = {
+          run: (command4) => pinned2.run(command4, this.#stop.signal)
+        };
         const readRunner = options.inventoryRuntime?.readRunner ?? pinnedReadRunner(authority2, executeRead);
         const discoverTerminalInventory = () => options.inventoryRuntime?.discoverTerminalInventory() ?? this.#readInventory();
         const serializer = new TmuxAttachmentOperationSerializer();
@@ -84514,7 +84503,8 @@ var init_native_runtime = __esm({
             cwd: executionOptions.cwd,
             env: executionOptions.env,
             maxBuffer: MAX_TMUX_OUTPUT_BYTES2,
-            timeoutMs: executionOptions.timeoutMs
+            timeoutMs: executionOptions.timeoutMs,
+            signal: executionOptions.signal
           })
         });
         const viewExecutor = new TmuxAttachmentViewExecutor({
@@ -84842,6 +84832,7 @@ var init_native_runtime = __esm({
         return this.#disposePromise;
       }
       async #finishDispose(readBarriers) {
+        const giveUp = setTimeout(() => this.#stop.abort(), STOP_LIMIT_MS);
         try {
           this.#stopWorkspaceAddedObserver?.();
           this.#stopWorkspaceRenamedObserver?.();
@@ -84856,6 +84847,7 @@ var init_native_runtime = __esm({
           this.#launcher.disposeAll();
           await this.#serializer.barrier();
         } finally {
+          clearTimeout(giveUp);
           this.#lifecycle = "disposed";
         }
       }
@@ -90841,21 +90833,24 @@ async function createNativeTmuxServerOwner(options) {
     listSessions: () => []
   });
   const sessionMutationFence = createTmuxSessionMutationFence();
-  const generationRun = sessionMutationFence.wrap(
-    createServerGenerationFencedTmuxRunner(authority2, options.nativeServerIdentity)
-  );
-  requireSupportedTmuxVersion(generationRun(["display-message", "-p", "#{version}"]));
-  const identityParts = generationRun(["display-message", "-p", "#{pid}	#{start_time}"]).split(
-    "	"
-  );
-  const nativeServerIdentity = options.nativeServerIdentity ?? {
-    pid: identityParts[0],
-    startTime: identityParts[1]
-  };
+  let nativeServerIdentity = options.nativeServerIdentity;
+  if (!nativeServerIdentity) {
+    const ask3 = createPinnedWorkspaceTmuxAsyncRunner(authority2);
+    const answer = await ask3(["display-message", "-p", "#{pid}	#{start_time}"], options.signal);
+    const [pid = "", startTime = ""] = answer.split("	");
+    nativeServerIdentity = { pid, startTime };
+  }
   const generationRunAsync = createServerGenerationFencedTmuxAsyncRunner(
     authority2,
     nativeServerIdentity
   );
+  requireSupportedTmuxVersion(
+    await generationRunAsync(["display-message", "-p", "#{version}"], options.signal)
+  );
+  const generationRun = sessionMutationFence.wrap(
+    createServerGenerationFencedTmuxRunner(authority2, nativeServerIdentity)
+  );
+  const fencedRunAsync = sessionMutationFence.wrapAsync(generationRunAsync);
   const orphanWatch = createOrphanedControlClientWatch({
     selector: authority2.socketSelector,
     serverId: options.serverId
@@ -90871,7 +90866,7 @@ async function createNativeTmuxServerOwner(options) {
     registry: workspaceRegistry,
     tmuxAuthority: authority2,
     io: {
-      runTmux: generationRun,
+      runTmux: (args, output) => fencedRunAsync(args, void 0, output),
       paneTmux,
       runAuthoredNative: createAuthoredNativeCommandRunner({
         environmentId: options.environmentId,
@@ -90975,7 +90970,7 @@ async function createNativeTmuxServerOwner(options) {
               resolveSession: (name) => workspaceRegistry.get(name)?.sessionName ?? null,
               runNative: createGuardedNativeSplitResize({
                 observation: () => observationSelector,
-                runPinnedTmux: generationRun
+                runPinnedTmux: fencedRunAsync
               })
             },
             operationId,
@@ -91026,13 +91021,13 @@ async function createNativeTmuxServerOwner(options) {
       splitLayoutEpoch: () => observationSelector.nativeServerEpoch,
       splitLayoutPrepare: createNativeSplitReadiness({
         observation: () => observationSelector ?? null,
-        runPinnedTmux: generationRun
+        runPinnedTmux: fencedRunAsync
       }),
       splitLayoutCapability: createNativeSplitCapabilityProbe({
         observation: () => observationSelector ?? null,
-        runPinnedTmux: generationRun
+        runPinnedTmux: fencedRunAsync
       }),
-      splitLayoutStock: createStockSplitProbe({ runPinnedTmux: generationRun }),
+      splitLayoutStock: createStockSplitProbe({ runPinnedTmux: fencedRunAsync }),
       createOwnedViewerAdapter: createOwnedViewerAdapterFactory({
         environmentId: options.environmentId,
         serverScope: { serverId: options.serverId, generation },
@@ -91229,6 +91224,8 @@ async function createNativeTmuxServerOwner(options) {
       ];
     }
   });
+  const giveUp = () => terminalInventoryRuntime.dispose();
+  options.signal?.addEventListener("abort", giveUp);
   try {
     await terminalInventoryRuntime.whenReady();
     await catalog();
@@ -91244,9 +91241,12 @@ async function createNativeTmuxServerOwner(options) {
     await observationSelector.start();
     observerStarted ??= observer.start();
     await observerStarted;
+    options.signal?.throwIfAborted();
   } catch (error) {
     await dispose2();
     throw error;
+  } finally {
+    options.signal?.removeEventListener("abort", giveUp);
   }
   return {
     readServerVersion: async (signal) => {
@@ -92469,6 +92469,7 @@ async function createEmbeddedTmuxServerOwners(options) {
       );
     await options.defaultOwner.dispose(retirement);
   };
+  const stopping = new AbortController();
   const owners = new TmuxServerOwners({
     probe,
     serverSocketPresent: tmuxServerSocketPresent,
@@ -92507,6 +92508,7 @@ async function createEmbeddedTmuxServerOwners(options) {
         ...scope2,
         tmuxAuthority: observation2.authority,
         nativeServerIdentity: observation2.nativeServerIdentity,
+        signal: stopping.signal,
         ...options.trackTeardown ? { trackTeardown: options.trackTeardown } : {},
         stateDirectory: join46(options.stateDirectory, "server-owners", registration.serverId),
         webSocketUrl: new URL(route, options.webSocketBaseUrl).href
@@ -92656,6 +92658,7 @@ async function createEmbeddedTmuxServerOwners(options) {
       return new Map(reasons);
     }),
     async dispose(retirement = "shutdown") {
+      stopping.abort();
       clearInterval(sweepTimer);
       socketWatch.close();
       stopRefusing?.();
@@ -93515,7 +93518,7 @@ var init_directory_watcher = __esm({
 });
 
 // packages/daemon/src/command-center/workspace-resource-observer.ts
-import { execFileSync as execFileSync16 } from "node:child_process";
+import { execFileSync as execFileSync15 } from "node:child_process";
 import { isAbsolute as isAbsolute26, resolve as resolve25 } from "node:path";
 function slot() {
   return {
@@ -93531,7 +93534,7 @@ function slot() {
 }
 function resolveGitDirectory(projectDir) {
   try {
-    const value2 = execFileSync16("git", ["rev-parse", "--absolute-git-dir"], {
+    const value2 = execFileSync15("git", ["rev-parse", "--absolute-git-dir"], {
       cwd: projectDir,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
@@ -97076,22 +97079,6 @@ var init_loopback_address = __esm({
   "packages/daemon/src/lib/loopback-address.ts"() {
     "use strict";
     resolveAll = async (hostname4) => (await lookup(hostname4, { all: true })).map(({ address }) => address);
-  }
-});
-
-// packages/daemon/src/lib/catalog-fleet-read.ts
-async function readCatalogFleet(registry, runners, resolveInteractionEndpoint, nativeServerEpoch) {
-  return runners.fence.active ? readAdoptedFleet(registry, runners.fencedSync, resolveInteractionEndpoint, nativeServerEpoch) : readAdoptedFleetAsync(
-    registry,
-    runners.generationFencedAsync,
-    resolveInteractionEndpoint,
-    nativeServerEpoch
-  );
-}
-var init_catalog_fleet_read = __esm({
-  "packages/daemon/src/lib/catalog-fleet-read.ts"() {
-    "use strict";
-    init_discovery();
   }
 });
 
@@ -103274,7 +103261,7 @@ __export(daemon_provenance_exports, {
   pidLivenessProbe: () => pidLivenessProbe,
   resolveFdPath: () => resolveFdPath
 });
-import { execFileSync as execFileSync17 } from "node:child_process";
+import { execFileSync as execFileSync16 } from "node:child_process";
 import {
   closeSync as closeSync14,
   fstatSync as fstatSync12,
@@ -103756,7 +103743,7 @@ var init_daemon_provenance = __esm({
       }
       if (platform2 === "darwin") {
         try {
-          const out = execFileSync17("lsof", ["-a", "-p", String(pid), "-d", String(fd), "-F", "fn"], {
+          const out = execFileSync16("lsof", ["-a", "-p", String(pid), "-d", String(fd), "-F", "fn"], {
             encoding: "utf8",
             stdio: ["ignore", "pipe", "ignore"],
             timeout: 2e3
@@ -104628,7 +104615,7 @@ var init_chat_viewer_socket = __esm({
 });
 
 // packages/daemon/src/chat/chat-runtime.ts
-import { execFile as execFile14, execFileSync as execFileSync18 } from "node:child_process";
+import { execFile as execFile14, execFileSync as execFileSync17 } from "node:child_process";
 import { homedir as homedir6 } from "node:os";
 import { basename as basename22, isAbsolute as isAbsolute31 } from "node:path";
 import { promisify as promisify4 } from "node:util";
@@ -104742,7 +104729,7 @@ async function psStoppedChildAsync(pid) {
 }
 function psCommandLine(pid) {
   try {
-    const out = execFileSync18("ps", ["-ww", "-o", "command=", "-p", String(pid)], {
+    const out = execFileSync17("ps", ["-ww", "-o", "command=", "-p", String(pid)], {
       encoding: "utf8",
       timeout: 2e3,
       stdio: ["ignore", "pipe", "ignore"]
@@ -116927,6 +116914,7 @@ async function startEmbeddedDaemonGeneration(opts) {
       initialNativeServerIdentity ? createServerGenerationFencedTmuxRunner(tmuxAuthority, initialNativeServerIdentity) : catalogTmuxRunner
     );
     const fleetFactsTmuxRunner = initialNativeServerIdentity ? createServerGenerationFencedTmuxAsyncRunner(tmuxAuthority, initialNativeServerIdentity) : createPinnedWorkspaceTmuxAsyncRunner(tmuxAuthority);
+    const fencedTmuxAsyncRunner = sessionMutationFence.wrapAsync(fleetFactsTmuxRunner);
     let eventsServer = { identity: initialNativeServerIdentity, runAsync: fleetFactsTmuxRunner };
     const serverPresence = createTmuxServerPresence({ server: () => eventsServer.identity });
     const sessionReads = new AbortController();
@@ -116997,10 +116985,7 @@ async function startEmbeddedDaemonGeneration(opts) {
       registry: workspaceRegistry,
       tmuxAuthority,
       io: {
-        runTmux: sessionTmuxRun(
-          sessionMutationFence.wrapAsync(fleetFactsTmuxRunner),
-          sessionReads.signal
-        )
+        runTmux: sessionTmuxRun(fencedTmuxAsyncRunner, sessionReads.signal)
       }
     });
     const chatService = new ChatService({
@@ -117105,7 +117090,7 @@ async function startEmbeddedDaemonGeneration(opts) {
       tmuxAuthority,
       ...initialTmuxProof ? {
         io: {
-          runTmux: nativeGenerationTmuxRunner,
+          runTmux: (args, output) => fencedTmuxAsyncRunner(args, void 0, output),
           paneTmux,
           runAuthoredNative: async (request3) => authoredNativeRunner?.(request3) ?? null
         }
@@ -117253,7 +117238,7 @@ async function startEmbeddedDaemonGeneration(opts) {
               resolveSession: (name) => workspaceRegistry.get(name)?.sessionName ?? null,
               runNative: createGuardedNativeSplitResize({
                 observation: () => observationSelector,
-                runPinnedTmux: nativeGenerationTmuxRunner
+                runPinnedTmux: fencedTmuxAsyncRunner
               })
             },
             operationId,
@@ -117381,14 +117366,14 @@ async function startEmbeddedDaemonGeneration(opts) {
           splitLayoutEpoch: () => observationSelector?.nativeServerEpoch ?? null,
           splitLayoutPrepare: createNativeSplitReadiness({
             observation: () => observationSelector ?? null,
-            runPinnedTmux: nativeGenerationTmuxRunner
+            runPinnedTmux: fencedTmuxAsyncRunner
           }),
           splitLayoutCapability: createNativeSplitCapabilityProbe({
             observation: () => observationSelector ?? null,
-            runPinnedTmux: nativeGenerationTmuxRunner
+            runPinnedTmux: fencedTmuxAsyncRunner
           }),
           splitLayoutStock: createStockSplitProbe({
-            runPinnedTmux: nativeGenerationTmuxRunner
+            runPinnedTmux: fencedTmuxAsyncRunner
           }),
           createOwnedViewerAdapter: () => ownedViewerFactory?.(),
           nativeServerIdentity: initialNativeServerIdentity,
@@ -117989,13 +117974,9 @@ async function startEmbeddedDaemonGeneration(opts) {
             pane.semanticPaneId
           ) ?? null : null;
           const epoch = () => observationSelector?.nativeServerEpoch ?? null;
-          const fleet = await readCatalogFleet(
+          const fleet = await readAdoptedFleetAsync(
             workspaceRegistry,
-            {
-              fence: sessionMutationFence,
-              fencedSync: (args) => nativeGenerationTmuxRunner(args, { inventory: true }),
-              generationFencedAsync: (args) => fleetFactsTmuxRunner(args, void 0, { inventory: true })
-            },
+            (args) => fencedTmuxAsyncRunner(args, void 0, { inventory: true }),
             endpoint,
             epoch
           );
@@ -118511,7 +118492,6 @@ var init_daemon_embed = __esm({
     init_workspace_registry();
     init_workspace_pane_creation2();
     init_discovery();
-    init_catalog_fleet_read();
     init_workspace_open2();
     init_workspace_promotion2();
     init_workspace_open_handoff2();
@@ -121274,10 +121254,10 @@ var init_layout = __esm({
 });
 
 // packages/daemon/src/lib/process-identity.ts
-import { execFileSync as execFileSync19 } from "node:child_process";
+import { execFileSync as execFileSync18 } from "node:child_process";
 function processStart(pid) {
   try {
-    return execFileSync19("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
+    return execFileSync18("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 3e3,
@@ -121464,7 +121444,7 @@ var init_lock = __esm({
 });
 
 // packages/daemon/src/restore-marks.ts
-import { execFileSync as execFileSync20 } from "node:child_process";
+import { execFileSync as execFileSync19 } from "node:child_process";
 import { createHash as createHash43 } from "node:crypto";
 import { basename as basename31 } from "node:path";
 function createMarked(create, name, token2, first = "") {
@@ -121543,7 +121523,7 @@ function runsNothing(id2) {
 }
 function processTable() {
   try {
-    return execFileSync20("/bin/ps", ["-axww", "-o", "pid=,ppid=,stat=,command="], {
+    return execFileSync19("/bin/ps", ["-axww", "-o", "pid=,ppid=,stat=,command="], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       maxBuffer: 64 * 1024 * 1024,
@@ -123171,7 +123151,7 @@ __export(io_exports, {
   targetSocket: () => targetSocket,
   writeWorkerResult: () => writeWorkerResult
 });
-import { execFileSync as execFileSync21, spawn as spawn14 } from "node:child_process";
+import { execFileSync as execFileSync20, spawn as spawn14 } from "node:child_process";
 import {
   closeSync as closeSync18,
   fsyncSync as fsyncSync2,
@@ -123234,7 +123214,7 @@ function processExecutable(pid) {
   try {
     if (process.platform === "linux") return procExePath(readlinkSync7(`/proc/${pid}/exe`));
     const lsof2 = executableFromLsof(
-      execFileSync21("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"], {
+      execFileSync20("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
         timeout: 5e3
@@ -123244,7 +123224,7 @@ function processExecutable(pid) {
   } catch {
   }
   try {
-    const comm = execFileSync21("/bin/ps", ["-o", "comm=", "-p", String(pid)], {
+    const comm = execFileSync20("/bin/ps", ["-o", "comm=", "-p", String(pid)], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 3e3
@@ -123271,7 +123251,7 @@ function ancestry() {
     pids.push(pid);
     try {
       pid = Number(
-        execFileSync21("/bin/ps", ["-o", "ppid=", "-p", String(pid)], {
+        execFileSync20("/bin/ps", ["-o", "ppid=", "-p", String(pid)], {
           encoding: "utf8",
           stdio: ["ignore", "pipe", "ignore"],
           timeout: 3e3
@@ -123361,7 +123341,7 @@ function writeWorkerResult(path, result2) {
   renameSync27(temporary, path);
 }
 function processesOn(client, socket) {
-  const listing = execFileSync21("/bin/ps", ["-axww", "-o", "pid=,command="], {
+  const listing = execFileSync20("/bin/ps", ["-axww", "-o", "pid=,command="], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
     maxBuffer: 64 * 1024 * 1024,
@@ -123647,7 +123627,7 @@ The restart continues in the background. Log: ${handle.log}`);
           if (now.answer !== "unknown") return false;
           throw noAnswer(now.error);
         }
-        execFileSync21("/bin/sleep", ["0.1"]);
+        execFileSync20("/bin/sleep", ["0.1"]);
       }
     },
     processEnded({ pid }) {
@@ -123655,7 +123635,7 @@ The restart continues in the background. Log: ${handle.log}`);
       for (; ; ) {
         if (processGone(pid, started3)) return true;
         if (Date.now() > deadline) return false;
-        execFileSync21("/bin/sleep", ["0.1"]);
+        execFileSync20("/bin/sleep", ["0.1"]);
       }
     },
     async rehearse({ client, snapshotPath: snapshotPath2 }) {
@@ -126412,11 +126392,11 @@ var migrate_exports = {};
 __export(migrate_exports, {
   migrate: () => migrate
 });
-import { execFileSync as execFileSync22 } from "node:child_process";
+import { execFileSync as execFileSync21 } from "node:child_process";
 import { dirname as dirname62, resolve as resolve45 } from "node:path";
 function gitIgnoresWorkspace(dir) {
   try {
-    execFileSync22("git", ["-C", dir, "check-ignore", "-q", ".tmux-ide/workspace.yml"], {
+    execFileSync21("git", ["-C", dir, "check-ignore", "-q", ".tmux-ide/workspace.yml"], {
       stdio: "ignore"
     });
     return true;
@@ -128782,7 +128762,7 @@ __export(worktree_exports, {
   worktreePath: () => worktreePath,
   worktreeSessionName: () => worktreeSessionName
 });
-import { execFileSync as execFileSync23 } from "node:child_process";
+import { execFileSync as execFileSync22 } from "node:child_process";
 import { basename as basename34, dirname as dirname64, isAbsolute as isAbsolute43, join as join83, resolve as resolve46 } from "node:path";
 function sanitizeForTmux(part) {
   return part.replace(/[.:/\s]+/g, "-");
@@ -128931,7 +128911,7 @@ var init_worktree = __esm({
         this.name = "WorktreeError";
       }
     };
-    gitRunner = (repoDir, args) => execFileSync23("git", args, {
+    gitRunner = (repoDir, args) => execFileSync22("git", args, {
       cwd: repoDir,
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "pipe"]
@@ -128964,7 +128944,7 @@ var init_update_daemon_outcome = __esm({
 import { mkdtempSync as mkdtempSync3, readFileSync as readFileSync53, realpathSync as realpathSync42, rmSync as rmSync13 } from "node:fs";
 import { dirname as dirname65, join as join84 } from "node:path";
 import { tmpdir as tmpdir3 } from "node:os";
-import { execFileSync as execFileSync24 } from "node:child_process";
+import { execFileSync as execFileSync23 } from "node:child_process";
 function managedInstallerPrefix(cliPath) {
   const match = /^(.*)\/share\/tmux-ide\/releases\/(install-[A-Za-z0-9]{6})\/npm\/lib\/node_modules\/tmux-ide\/bin$/.exec(
     cliPath
@@ -128987,7 +128967,7 @@ function managedInstallerPrefix(cliPath) {
     return null;
   }
 }
-function runManagedInstallerUpdate(prefix, channel, json3, execute2 = execFileSync24) {
+function runManagedInstallerUpdate(prefix, channel, json3, execute2 = execFileSync23) {
   const temporary = mkdtempSync3(join84(tmpdir3(), "tmux-ide-update-"));
   const script = join84(temporary, "install.sh");
   try {
@@ -129099,7 +129079,7 @@ __export(update_exports, {
 });
 import { realpathSync as realpathSync44 } from "node:fs";
 import { dirname as dirname67, join as join86 } from "node:path";
-import { execFileSync as execFileSync25 } from "node:child_process";
+import { execFileSync as execFileSync24 } from "node:child_process";
 function planUpdate(input) {
   const current = input.currentVersion ?? getCurrentVersion();
   const method = input.gitRoot ? "dev" : detectPackageManager(input.cliPath);
@@ -129190,7 +129170,7 @@ async function runUpdate({ cliDir, dryRun, json: json3 = false }, dependencies =
   } : planUpdate({ cliPath: source.path, gitRoot: source.gitRoot, currentVersion: current });
   if (plan.executable) {
     try {
-      const query = dependencies.query ?? ((executable, args) => execFileSync25(executable, args, {
+      const query = dependencies.query ?? ((executable, args) => execFileSync24(executable, args, {
         encoding: "utf8",
         timeout: 3e3,
         maxBuffer: 65536,
@@ -129219,7 +129199,7 @@ async function runUpdate({ cliDir, dryRun, json: json3 = false }, dependencies =
   let executed = false;
   if (!dryRun && plan.executable && plan.args) {
     try {
-      (dependencies.execute ?? execFileSync25)(plan.executable, plan.args, {
+      (dependencies.execute ?? execFileSync24)(plan.executable, plan.args, {
         stdio: json3 ? ["ignore", 2, 2] : "inherit"
       });
     } catch (error) {
@@ -129954,7 +129934,7 @@ init_src();
 init_tmux_client_execution();
 import { parseArgs as parseArgs4 } from "node:util";
 import { resolve as resolve47, dirname as dirname69, join as join88 } from "node:path";
-import { execFileSync as execFileSync26 } from "node:child_process";
+import { execFileSync as execFileSync25 } from "node:child_process";
 import { appendFileSync as appendFileSync3, existsSync as existsSync50, mkdirSync as mkdirSync47, writeFileSync as writeFileSync38 } from "node:fs";
 import { fileURLToPath as fileURLToPath16 } from "node:url";
 
@@ -130379,7 +130359,7 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
   };
   try {
     if (launch2.mode === "bun") {
-      execFileSync26(launch2.bin, launch2.argv, {
+      execFileSync25(launch2.bin, launch2.argv, {
         stdio: "inherit",
         cwd: resolve47(__dirname4, ".."),
         env
@@ -130387,7 +130367,7 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
       markChildExited();
       return;
     }
-    execFileSync26(launch2.bin, launch2.argv, {
+    execFileSync25(launch2.bin, launch2.argv, {
       stdio: "inherit",
       cwd: ensureCompiledTuiRuntimeDir(),
       env

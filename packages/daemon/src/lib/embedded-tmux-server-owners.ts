@@ -205,6 +205,8 @@ export async function createEmbeddedTmuxServerOwners(options: {
       );
     await options.defaultOwner.dispose(retirement);
   };
+  /** An owner that is being made doesn't wait for a tmux that doesn't answer. */
+  const stopping = new AbortController();
   const owners = new TmuxServerOwners<NativeTmuxServerOwner>({
     probe,
     serverSocketPresent: tmuxServerSocketPresent,
@@ -254,6 +256,7 @@ export async function createEmbeddedTmuxServerOwners(options: {
         ...scope,
         tmuxAuthority: observation.authority,
         nativeServerIdentity: observation.nativeServerIdentity,
+        signal: stopping.signal,
         ...(options.trackTeardown ? { trackTeardown: options.trackTeardown } : {}),
         stateDirectory: join(options.stateDirectory, "server-owners", registration.serverId),
         webSocketUrl: new URL(route, options.webSocketBaseUrl).href,
@@ -415,6 +418,7 @@ export async function createEmbeddedTmuxServerOwners(options: {
       return new Map<string, TmuxServerOfflineReason>(reasons);
     }),
     async dispose(retirement: "shutdown" | "generation-restart" = "shutdown") {
+      stopping.abort();
       clearInterval(sweepTimer);
       socketWatch.close();
       stopRefusing?.();

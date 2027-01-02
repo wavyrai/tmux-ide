@@ -15,7 +15,7 @@ import {
   TerminalAttachmentSemanticTargetSchemaZ,
   TerminalAttachmentViewportSchemaZ,
 } from "@tmux-ide/contracts";
-import { changeTmuxAsync, runTmuxBinary, TmuxError } from "@tmux-ide/tmux-bridge";
+import { changeTmuxAsync, TmuxError } from "@tmux-ide/tmux-bridge";
 import { z } from "zod";
 
 import type { WorkspaceRegistry } from "../../lib/workspace-registry.ts";
@@ -157,8 +157,9 @@ export interface NativeTerminalAttachmentCommandExecutor {
       readonly env: NodeJS.ProcessEnv;
       readonly maxBuffer: number;
       readonly timeoutMs: number;
+      readonly signal?: AbortSignal;
     },
-  ): string | Buffer;
+  ): string | Buffer | Promise<string | Buffer>;
 }
 
 export interface NativeTerminalInventoryReadCommandExecutor {
@@ -254,40 +255,21 @@ function canonicalAuthority(input: NativeTerminalAttachmentTmuxAuthority): Canon
   }
 }
 
-function currentSocketArgv(authority: CanonicalTmuxAuthority): readonly string[] {
+async function currentSocketArgv(
+  authority: CanonicalTmuxAuthority,
+  signal?: AbortSignal,
+): Promise<readonly string[]> {
   return authority.socketIdentity
     ? ["-S", revalidateUnixSocketIdentity(authority.socketIdentity)]
-    : (authority.socketFence?.resolve() ?? authority.socketArgv);
+    : ((await authority.socketFence?.resolveAsync(signal)) ?? authority.socketArgv);
 }
 
 function defaultCommandExecutor(
   executable: string,
   argv: readonly string[],
-  options: {
-    readonly cwd: string;
-    readonly env: NodeJS.ProcessEnv;
-    readonly maxBuffer: number;
-    readonly timeoutMs: number;
-  },
-): string | Buffer {
-  return runTmuxBinary(executable, [...argv], {
-    cwd: options.cwd,
-    encoding: "utf8",
-    env: options.env,
-    maxBuffer: options.maxBuffer,
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: options.timeoutMs,
-    // On Linux, SIGTERM doesn't end a tmux that waits for the connection (#1267).
-    killSignal: "SIGKILL",
-  });
-}
-
-function defaultReadCommandExecutor(
-  executable: string,
-  argv: readonly string[],
   options: Parameters<NativeTerminalInventoryReadCommandExecutor>[2],
 ): Promise<string | Buffer> {
-  // Only reads come here, so never let one start a server.
+  // None of these may start a server.
   const { select, args } = tmuxCallOf(argv);
   return changeTmuxAsync({ executable, environment: options.env, select }, args, {
     limitMs: options.timeoutMs,
@@ -312,25 +294,31 @@ function pinnedRunner(
   startupPolicy: { allowUnavailableDefaultEnumeration: boolean },
 ): TmuxAttachmentCommandRunner {
   return Object.freeze({
-    run(command: TmuxArgvPlan): TmuxAttachmentCommandResult {
-      if (command.executable !== "tmux") return { status: "failed" };
+    async run(command: TmuxArgvPlan, signal?: AbortSignal): Promise<TmuxAttachmentCommandResult> {
+      if (command.executable !== "tmux" || signal?.aborted) return { status: "failed" };
       try {
         const guarded = authority.nativeServerIdentity
           ? fenceNativeTmuxCommand(command.argv, authority.nativeServerIdentity)
           : null;
-        const stdout = execute(
+        const stdout = await execute(
           authority.executablePath,
           // `-u`: without it, tmux prints tabs and accents as "_" when no UTF-8 locale is set.
-          [...currentSocketArgv(authority), "-N", "-u", ...(guarded?.argv ?? command.argv)],
+          [
+            ...(await currentSocketArgv(authority, signal)),
+            "-N",
+            "-u",
+            ...(guarded?.argv ?? command.argv),
+          ],
           {
             cwd: authority.trustedCwd,
             env: authority.environment,
             maxBuffer: MAX_TMUX_OUTPUT_BYTES,
             timeoutMs: TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS,
+            ...(signal ? { signal } : {}),
           },
         );
         const value = guarded ? guarded.verify(String(stdout)) : String(stdout);
-        authority.socketFence?.answered();
+        await authority.socketFence?.answeredAsync(signal);
         if (value.includes("\0") || Buffer.byteLength(value, "utf8") > MAX_TMUX_OUTPUT_BYTES) {
           return { status: "failed" };
         }
@@ -408,9 +396,7 @@ function pinnedReadRunner(
         const stdout = await execute(
           authority.executablePath,
           [
-            ...(authority.socketFence
-              ? await authority.socketFence.resolveAsync(signal)
-              : currentSocketArgv(authority)),
+            ...(await currentSocketArgv(authority, signal)),
             "-u",
             ...(guarded?.argv ?? command.argv),
           ],
@@ -1333,7 +1319,7 @@ export class NativeTerminalAttachmentGeometryResolver {
       "-F",
       "client\t#{client_pid}\t#{session_name}\t#{client_width}\t#{client_height}",
     ]);
-    const result = this.#runner.run({
+    const result = await this.#runner.run({
       executable: "tmux",
       argv: [
         "if-shell",
@@ -1514,12 +1500,13 @@ export class WorkspaceTerminalInventoryRuntime {
   >();
   #lifecycle: "initializing" | "ready" | "failed" | "disposed" = "initializing";
   #registeredWindows: { invalidate(): void; dispose(): void } | undefined;
+  readonly #stop = new AbortController();
   #disposed = false;
 
   constructor(options: WorkspaceTerminalInventoryRuntimeOptions) {
     const authority = canonicalAuthority(options.tmuxAuthority);
     const execute = options.commandExecutor ?? defaultCommandExecutor;
-    const executeRead = options.readCommandExecutor ?? defaultReadCommandExecutor;
+    const executeRead = options.readCommandExecutor ?? defaultCommandExecutor;
     this.runner = pinnedRunner(authority, execute, {
       allowUnavailableDefaultEnumeration: true,
     });
@@ -1568,7 +1555,9 @@ export class WorkspaceTerminalInventoryRuntime {
           );
         },
       });
-    const orphanExecutor = new TmuxAttachmentViewExecutor({ runner: this.runner });
+    const orphanExecutor = new TmuxAttachmentViewExecutor({
+      runner: { run: (command) => this.runner.run(command, this.#stop.signal) },
+    });
     this.#orphanBarrier = (
       options.cleanUpViews === false
         ? Promise.resolve([])
@@ -2232,6 +2221,7 @@ export class WorkspaceTerminalInventoryRuntime {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#lifecycle = "disposed";
+    this.#stop.abort();
     this.#registeredWindows?.dispose();
     this.invalidate();
     this.#stopWorkspaceAddedObserver?.();
@@ -2274,6 +2264,9 @@ export interface NativeTerminalAttachmentRuntimeOptions {
   }) => AgentStatusProbe;
 }
 
+/** How long a stop waits for tmux to remove the views of this daemon. */
+const STOP_LIMIT_MS = 2_000;
+
 /** One daemon-generation owner for catalog, grouped view, PTY, lease and admission state. */
 export class NativeTerminalAttachmentRuntime {
   readonly admission: TerminalAttachmentAdmissionCoordinator;
@@ -2307,17 +2300,21 @@ export class NativeTerminalAttachmentRuntime {
   >();
   #lifecycle: "initializing" | "ready" | "failed" | "disposing" | "disposed" = "initializing";
   #disposePromise: Promise<void> | null = null;
+  readonly #stop = new AbortController();
 
   constructor(options: NativeTerminalAttachmentRuntimeOptions) {
     nativeTerminalAttachmentRuntimeConstructions += 1;
     const authority = canonicalAuthority(options.tmuxAuthority);
     const execute = options.commandExecutor ?? defaultCommandExecutor;
-    const executeRead = options.readCommandExecutor ?? defaultReadCommandExecutor;
+    const executeRead = options.readCommandExecutor ?? defaultCommandExecutor;
     const startupPolicy = {
       allowUnavailableDefaultEnumeration: authority.socketSelector.kind === "name",
     };
-    const runner =
+    const pinned =
       options.inventoryRuntime?.runner ?? pinnedRunner(authority, execute, startupPolicy);
+    const runner: TmuxAttachmentCommandRunner = {
+      run: (command) => pinned.run(command, this.#stop.signal),
+    };
     const readRunner =
       options.inventoryRuntime?.readRunner ?? pinnedReadRunner(authority, executeRead);
     const discoverTerminalInventory = () =>
@@ -2364,6 +2361,7 @@ export class NativeTerminalAttachmentRuntime {
           env: executionOptions.env,
           maxBuffer: MAX_TMUX_OUTPUT_BYTES,
           timeoutMs: executionOptions.timeoutMs,
+          signal: executionOptions.signal,
         }),
     });
     const viewExecutor = new TmuxAttachmentViewExecutor({
@@ -2768,6 +2766,8 @@ export class NativeTerminalAttachmentRuntime {
   }
 
   async #finishDispose(readBarriers: readonly Promise<unknown>[]): Promise<void> {
+    // The views go first. Without an answer the next start removes them.
+    const giveUp = setTimeout(() => this.#stop.abort(), STOP_LIMIT_MS);
     try {
       this.#stopWorkspaceAddedObserver?.();
       this.#stopWorkspaceRenamedObserver?.();
@@ -2784,6 +2784,7 @@ export class NativeTerminalAttachmentRuntime {
       this.#launcher.disposeAll();
       await this.#serializer.barrier();
     } finally {
+      clearTimeout(giveUp);
       this.#lifecycle = "disposed";
     }
   }

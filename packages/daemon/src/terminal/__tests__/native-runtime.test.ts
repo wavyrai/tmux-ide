@@ -859,7 +859,7 @@ describe("async terminal inventory reads", () => {
     try {
       await runtime.whenReady();
       const command: TmuxArgvPlan = { executable: "tmux", argv: ["list-sessions"] };
-      expect(runtime.runner.run(command).status).toBe("ok");
+      expect((await runtime.runner.run(command)).status).toBe("ok");
       expect((await runtime.readRunner.run(command)).status).toBe("ok");
       expect(resolveAsync).toHaveBeenCalled();
       expect(executeRead.mock.calls[0]?.[1]).toEqual([
@@ -871,7 +871,7 @@ describe("async terminal inventory reads", () => {
       execute.mockClear();
       executeRead.mockClear();
       replaced = true;
-      expect(runtime.runner.run(command).status).toBe("failed");
+      expect((await runtime.runner.run(command)).status).toBe("failed");
       expect((await runtime.readRunner.run(command)).status).toBe("failed");
       expect(execute).not.toHaveBeenCalled();
       expect(executeRead).not.toHaveBeenCalled();
@@ -974,6 +974,27 @@ esac
     });
     expect(persistentEnumerations).toBe(2);
     failed.dispose();
+  });
+
+  it("gives up removing old views when it is disposed", async () => {
+    const { registry, root } = createRegistry();
+    let asked: AbortSignal | undefined;
+    const runtime = new WorkspaceTerminalInventoryRuntime({
+      registry,
+      tmuxAuthority: authority(root),
+      commandExecutor: (_, __, { signal }) => {
+        asked = signal;
+        return new Promise((_, reject) =>
+          signal?.addEventListener("abort", () => reject(new Error("cancelled"))),
+        );
+      },
+      readCommandExecutor: async () => "",
+    });
+    const ready = expect(runtime.whenReady()).rejects.toBeDefined();
+    await vi.waitFor(() => expect(asked).toBeDefined());
+    runtime.dispose();
+    expect(asked!.aborted).toBe(true);
+    await ready;
   });
 
   it("records resource boundary instants only when daemon diagnostics are enabled", async () => {
