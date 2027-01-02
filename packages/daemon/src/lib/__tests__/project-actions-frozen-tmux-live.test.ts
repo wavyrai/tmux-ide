@@ -206,7 +206,7 @@ exec '${executable}' "$@"
         if (name !== "loose") await registerProject({ dir: folder, name });
       }
       tmux("new-session", "-d", "-s", "loose", "-c", join(root, "loose"), "exec cat");
-      serverPid = Number(tmux("display-message", "-p", "#{pid}"));
+      serverPid = processId(tmux("display-message", "-p", "#{pid}"));
       writeFileSync(join(root, "pid"), String(serverPid));
       handle = await startEmbeddedDaemon({ localBypassToken: ownerToken, silent: true });
       if (!registry.has("work"))
