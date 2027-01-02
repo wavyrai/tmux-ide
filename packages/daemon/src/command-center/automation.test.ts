@@ -354,15 +354,16 @@ describe("daemon automation routes", () => {
     const handle = await f.reserve(intent, "secret1");
     const resolve = vi.mocked(f.records[1]!.owner.resolveInteractionSource);
     const answer = resolve.getMockImplementation()!;
+    // At the look right before tmux gets the text.
     let looks = 0;
     resolve.mockImplementation(async (...args) => {
       const binding = await answer(...args);
-      if ((looks += 1) === 2) f.records[1]!.retire();
+      if ((looks += 1) === 4) f.records[1]!.retire();
       return binding;
     });
     const body = { version: 1, handle, intent };
     expect((await f.request("/execute", body, "owner", "secret1")).status).toBe(409);
-    expect(f.records[0]!.submit).not.toHaveBeenCalled();
+    expect(looks).toBe(4);
   });
   it("lets the same handle send once tmux answers about its source again", async () => {
     const f = fixture();

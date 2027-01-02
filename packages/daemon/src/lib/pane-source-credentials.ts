@@ -156,7 +156,7 @@ export class PaneSourceCredentialAuthority {
     try {
       await this.reconcileSession(session);
     } catch (error) {
-      if (!this.#lifetime.signal.aborted && tmuxUnanswered(sessionTmuxError(error)))
+      if (tmuxUnanswered(sessionTmuxError(error)))
         throw new TmuxNotAnsweringError(error, "nothing was sent");
       // A missing/churning session is absence of authority, never a reason to
       // retain or fall back from a previously minted credential.
