@@ -55,7 +55,14 @@ const RUNS_CHAT = `#{m:*${CHAT}*,#{pane_start_command}}`;
 
 describe("createChatPane", () => {
   const split = { session: "$1", window: "@2", sourcePane: "%3" };
-  const here = { session: "$1", window: "@2", pane: "%3", pid: "99", inPlace: true as const };
+  const here = {
+    session: "$1",
+    window: "@2",
+    pane: "%3",
+    pid: "99",
+    shell: "zsh",
+    inPlace: true as const,
+  };
   const base = {
     chatId: CHAT,
     harness: "claude-code" as const,
@@ -97,7 +104,13 @@ describe("createChatPane", () => {
     const launch = LAUNCH.map((word) => `'${word}'`).join(" ");
     expect(calls).toEqual([
       [
-        ...["if-shell", "-F", "-t", "%3", "#{==:#{pane_pid}#{@tmux_ide_chat},99}"],
+        ...[
+          "if-shell",
+          "-F",
+          "-t",
+          "%3",
+          "#{&&:#{==:#{pane_pid}#{@tmux_ide_chat},99},#{==:#{pane_current_command},zsh}}",
+        ],
         "'set-option' '-p' '-t' '%3' 'remain-on-exit' 'on' ; " +
           `'respawn-pane' '-k' '-t' '%3' ${launch} ; ${MARKS("'-t' '%3' ")}`,
         "'display-message' '-p' 'chat-pane-changed'",
@@ -108,6 +121,12 @@ describe("createChatPane", () => {
       "The pane changed while the chat started, so it was left alone.",
     );
     expect(changed.calls).toHaveLength(1);
+  });
+
+  it("puts no name into tmux's condition that means something there", async () => {
+    const { calls, run } = recorder({ "if-shell": chatPaneAnswer("%3", 4242) });
+    await createChatPane({ ...base, run, target: { ...here, shell: "z#{pid}" } });
+    expect(calls[0]![4]).toBe("#{==:#{pane_pid}#{@tmux_ide_chat},99}");
   });
 
   it("gives a dead pane no pid", async () => {

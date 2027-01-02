@@ -276,6 +276,85 @@ describe("the chat runtime's tmux server", () => {
     },
   );
 
+  describe("looks at the shell of a pane that it takes over", () => {
+    const idle = {
+      commandLine: () => "-zsh",
+      processAgeMs: () => 60_000,
+      foregroundGroup: (pid: string) => pid,
+      stoppedChild: () => null,
+      shellChildren: () => [],
+      workDone: (_pid: string): string | null => "0:00.01",
+    };
+    const here = {
+      operationId: "op-here",
+      intent: { target: { pane: "%1" }, harness: "claude-code", placement: "here" },
+    } as const;
+    /** A pane with a shell, and what the looks find there. */
+    async function shellPane(processes: Partial<typeof idle>) {
+      const server = fakeServer("1:100");
+      server.front = () => "zsh";
+      return { server, ...(await bench(server, undefined, { ...idle, ...processes })) };
+    }
+
+    it("five times in a row without work, before the agent and after it", async () => {
+      const seen: string[] = [];
+      // Work at the third look: it starts to count again there.
+      const work = ["a", "a", "b"];
+      const b = await shellPane({
+        workDone: () => (seen.push("look"), work[seen.length - 1] ?? "b"),
+      });
+      b.whileStarting(() => void seen.push("agent"));
+      await b.runtime.create(here);
+      const agent = seen.indexOf("agent");
+      expect([agent, seen.length - agent - 1]).toEqual([7, 5]);
+    });
+
+    it("and not at the one around it", async () => {
+      const asked = new Set<string>();
+      const b = await shellPane({
+        commandLine: () => "/bin/sh -c zsh",
+        shellChildren: () => [{ pid: "123", command: "zsh" }] as never,
+        workDone: (pid) => (asked.add(pid), "0:00.01"),
+      });
+      await b.runtime.create(here);
+      expect([...asked]).toEqual(["123"]);
+    });
+
+    it("and says that the shell itself is at work", async () => {
+      const b = await shellPane({ workDone: () => String(Math.random()) });
+      await expect(b.runtime.create(here)).rejects.toMatchObject({
+        code: "bad_request",
+        message: "The shell in that pane is still working. Try again when it is done.",
+      });
+      expect(b.service.list()).toEqual([]);
+    });
+
+    it("and says so when tmux falls silent", async () => {
+      let looks = 0;
+      const b = await shellPane({ workDone: () => ((looks += 1), "a") });
+      b.server.instead = (args) =>
+        args[0] === "display-message" && looks === 2
+          ? Promise.reject(Object.assign(new TmuxReadStopped("late"), { stdout: "", stderr: "" }))
+          : null;
+      await expect(b.runtime.create(here)).rejects.toMatchObject({
+        code: "workspace_unavailable",
+        message: expect.stringContaining("no chat was started") as string,
+      });
+    });
+
+    it("and leaves the pane alone when it has another process", async () => {
+      const b = await shellPane({});
+      let asked = 0;
+      b.server.instead = (args) =>
+        args[0] === "display-message" && (asked += 1) > 1
+          ? Promise.resolve("$1\t@2\t%1\t/tmp\t/tmp\tzsh\t\t\t100\t\n")
+          : null;
+      await expect(b.runtime.create(here)).rejects.toMatchObject({
+        message: "That pane changed meanwhile, so it was left alone.",
+      });
+    });
+  });
+
   // Each look falls between two rounds of a loop: the shell is in front, without a program.
   it.each([
     ["goes on working", () => String(Math.random())],

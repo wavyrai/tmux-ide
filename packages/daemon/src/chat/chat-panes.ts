@@ -46,8 +46,8 @@ export type TmuxRun = (args: readonly string[], signal?: AbortSignal) => Promise
 export type ChatPaneTarget =
   | { session: string; window: string; sourcePane: string }
   | { session: string; newWindow: true }
-  /** The pane itself becomes the chat; its process, `pid`, is replaced (#922). */
-  | { session: string; window: string; pane: string; pid: string; inPlace: true };
+  /** The pane itself becomes the chat; its process `pid`, idle at `shell`, is replaced (#922). */
+  | { session: string; window: string; pane: string; pid: string; shell: string; inPlace: true };
 
 export interface CreateChatPaneOptions {
   run: TmuxRun;
@@ -245,14 +245,21 @@ function newPaneArgs(
   ];
 }
 
-/** The pane keeps its id and options. Only while its process is the one that was looked at. */
+/**
+ * The pane keeps its id and options. Only while its process is the one that was
+ * looked at, and its shell is in front: tmux looks itself, right before it ends
+ * them. So a program that somebody starts after our last look stays.
+ */
 function takeOverArgs(
   options: CreateChatPaneOptions,
   target: Extract<ChatPaneTarget, { inPlace: true }>,
   launch: readonly string[],
 ): string[] {
-  const { pane, pid } = target;
+  const { pane, pid, shell } = target;
   const same = `#{==:#{pane_pid}#{${CHAT_PANE_OPTION}},${pid}}`;
+  // Another name could mean something in a format. Then only the process counts.
+  const plain = /^[\w.+-]+$/u.test(shell);
+  const idle = plain ? `#{&&:${same},#{==:#{pane_current_command},${shell}}}` : same;
   const take = [
     // Before the placeholder runs: one that exits at once keeps its pane.
     ...["set-option", "-p", "-t", pane, "remain-on-exit", "on", ";"],
@@ -260,7 +267,7 @@ function takeOverArgs(
     ...markArgs(pane, options),
   ];
   return [
-    ...["if-shell", "-F", "-t", pane, same],
+    ...["if-shell", "-F", "-t", pane, idle],
     ...[tmuxCommandLine(take), tmuxCommandLine(["display-message", "-p", PANE_CHANGED])],
   ];
 }
