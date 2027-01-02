@@ -554,6 +554,14 @@ describe("a refused connection", () => {
       held("/tmp/elsewhere/gone.sock"),
     ])
       expect(look(listing)).toBe("no-server");
+    // No answer in time is no such doubt: a server can run there.
+    const listSockets = (): never => {
+      throw Object.assign(new Error("lsof did not answer within 2 s"), { late: true });
+    };
+    const late = { ...probe("darwin", null), listSockets };
+    const options = { deletedSocket: "certain" } as const;
+    const message = messageOf(askTmux(tmux, ["list-sessions"], late, options));
+    expect(message).toContain("it isn't clear whether a server still runs there: lsof did not");
     // That takes a second question, which a start doesn't wait for.
     expect(look(held("./gone.sock"), folder)).toBe("no-server");
   });

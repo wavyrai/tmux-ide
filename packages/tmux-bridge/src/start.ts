@@ -1,5 +1,4 @@
 import {
-  execFile,
   execFileSync,
   spawn,
   type ChildProcessWithoutNullStreams,
@@ -19,6 +18,7 @@ import {
   type RefusalProbe,
 } from "./refused-socket.ts";
 import { classifyTmuxError, logTmuxCommand } from "./runner.ts";
+import { runProgram, type ProgramError } from "./run-program.ts";
 import { inTurn, value, withoutWaiting, type Steps } from "./steps.ts";
 
 /**
@@ -126,9 +126,9 @@ function startError(
 ): TmuxError {
   // For a version, which program it is says the most.
   const name = args === VERSION ? `${server.executable} -V` : commandName(args);
-  const { code, killed, signal, stderr } = error as {
+  const { code, stopped, signal, stderr } = error as {
     code?: unknown;
-    killed?: unknown;
+    stopped?: unknown;
     signal?: unknown;
     stderr?: unknown;
   };
@@ -136,7 +136,7 @@ function startError(
     return new TmuxError(`${name} gave too much output`, "TMUX_OUTPUT_TOO_LARGE", {
       cause: error,
     });
-  if (code === "ETIMEDOUT" || killed === true)
+  if (code === "ETIMEDOUT" || stopped === "limit")
     return new TmuxError(`${name} did not answer within ${limitMs / 1000} s`, "TMUX_TIMEOUT", {
       cause: error,
     });
@@ -167,10 +167,10 @@ function startError(
 
 const readable = (mayStartServer: boolean) => (mayStartServer ? ["-u"] : ["-N", "-u"]);
 
-const callOptions = (server: TmuxProgram, limitMs: number, maxOutput = MAX_OUTPUT) => ({
+const callOptions = (server: TmuxProgram, limitMs: number) => ({
   env: server.environment,
   encoding: "utf8" as const,
-  maxBuffer: maxOutput,
+  maxBuffer: MAX_OUTPUT,
   timeout: limitMs,
   // The limit must hold for a client that doesn't react to SIGTERM as well.
   killSignal: "SIGKILL" as const,
@@ -281,53 +281,21 @@ export async function waitForTmux(
 }
 
 /** Starts it with `line`; an error names `args`. */
-function started(
+async function started(
   server: TmuxProgram,
   args: readonly string[],
   line: readonly string[],
   limitMs: number,
-  { signal, input, maxOutput, cwd }: Omit<AsyncOptions, "limitMs" | "mayStartServer"> = {},
+  options: Omit<AsyncOptions, "limitMs" | "mayStartServer"> = {},
 ): Promise<string> {
-  const cancelled = (cause?: unknown) =>
-    new TmuxError(`${commandName(args)} was cancelled`, "TMUX_CANCELLED", { cause });
-  if (signal?.aborted) return Promise.reject(cancelled());
-  return new Promise((resolve, reject) => {
-    const failed = (error: unknown) => reject(startError(server, args, limitMs, error));
-    // Not Node's own limit. It first throws away the output that it hasn't read, and when the
-    // client had ended with 0 by then, calls that a success. A list then looks empty.
-    const options = { ...callOptions(server, 0, maxOutput), cwd };
-    let stopped: "cancelled" | "limit" | undefined;
-    let limit: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const child = execFile(server.executable, line, options, (error, stdout, stderr) => {
-        clearTimeout(limit);
-        signal?.removeEventListener("abort", cancel);
-        // Bun leaves what tmux printed out of the error.
-        const cause = error && Object.assign(error, { stdout, stderr });
-        if (stopped === "cancelled") reject(cancelled(cause));
-        else if (stopped)
-          failed(Object.assign(cause ?? new Error(), { stdout, stderr, killed: true }));
-        else if (cause) failed(cause);
-        else resolve(stdout);
-      });
-      // Node's own `signal` settles before the client is gone.
-      const stop = (why: typeof stopped) => {
-        stopped ??= why;
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-        child.kill("SIGKILL");
-      };
-      const cancel = () => stop("cancelled");
-      signal?.addEventListener("abort", cancel, { once: true });
-      if (limitMs > 0) limit = setTimeout(() => stop("limit"), limitMs);
-      // The client can end without reading it; its exit says what happened.
-      child.stdin?.once("error", () => undefined);
-      child.stdin?.end(input);
-    } catch (error) {
-      // Thrown at once for a file that the system can't run.
-      failed(error);
-    }
-  });
+  const { environment } = server;
+  try {
+    return await runProgram(server.executable, line, { ...options, limitMs, environment });
+  } catch (error) {
+    if ((error as ProgramError).stopped === "cancelled")
+      throw new TmuxError(`${commandName(args)} was cancelled`, "TMUX_CANCELLED", { cause: error });
+    throw startError(server, args, limitMs, error);
+  }
 }
 
 /** tmux says "no server running" for a server that only refuses; say which it is. */
@@ -437,6 +405,7 @@ interface AskOptions extends Limit {
  * well. That takes a call of lsof on macOS, about 30 ms. Before a new start it
  * is "certain": only a process with that exact path counts, and a doubt doesn't.
  * Else a forgotten server somewhere else would block every start (#1251).
+ * An lsof that doesn't answer in time is no doubt but "unknown".
  *
  * With `beforeNoStart`, a tmux from before `-N` is asked again without it. Only
  * for a question that starts no server by itself, such as `list-sessions`.

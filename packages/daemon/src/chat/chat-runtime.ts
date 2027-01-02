@@ -1,7 +1,7 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, isAbsolute } from "node:path";
-import { promisify } from "node:util";
+import { runProgram } from "@tmux-ide/tmux-bridge";
 import type { WorkspaceChatCreateArguments, WorkspaceChatCreateResult } from "@tmux-ide/contracts";
 import {
   ChatPaneCreateError,
@@ -819,16 +819,13 @@ function tmuxAsync(
   return new Promise((resolve) => resolve(server.run(args)));
 }
 
-const execFileAsync = promisify(execFile);
-
 /** How long a fresh pane's shell may run its startup files in front (#922 N4). */
 const SHELL_START_MS = 3000;
 
 /** `ps` with `args`, without blocking; null when it fails. */
 async function psAsync(args: readonly string[]): Promise<string | null> {
   try {
-    const { stdout } = await execFileAsync("ps", [...args], { encoding: "utf8", timeout: 2000 });
-    return stdout;
+    return await runProgram("ps", args, { limitMs: 2000 });
   } catch {
     return null;
   }
@@ -902,17 +899,20 @@ async function psAgeMs(pid: string): Promise<number | null> {
   }
 }
 
+const psStoppedChildAsync = async (pid: string) =>
+  stoppedChildIn(await psAsync(["-A", "-o", "pid=,ppid=,stat=,comm="]), pid);
+
 /**
- * The name of a stopped process below `pid` (`ps` state T), null when none
- * is, undefined when `ps` can't say.
+ * PURE. The name of a stopped process below `pid` (`ps` state T), null when
+ * none is, undefined when `ps` can't say: also when its list lacks `pid`.
  */
-async function psStoppedChildAsync(pid: string): Promise<string | null | undefined> {
-  const out = await psAsync(["-A", "-o", "pid=,ppid=,stat=,comm="]);
+export function stoppedChildIn(out: string | null, pid: string): string | null | undefined {
   if (out === null) return undefined;
   const rows = out
     .split("\n")
     .map((line) => /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/u.exec(line))
     .filter((match): match is RegExpExecArray => match !== null);
+  if (!rows.some(([, id]) => id === pid)) return undefined;
   const below = new Set([pid]);
   for (let grew = true; grew; ) {
     grew = false;
