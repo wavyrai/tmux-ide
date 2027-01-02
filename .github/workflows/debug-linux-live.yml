@@ -14,9 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest attach", ref: bd2c0bd2755840ecc1b4c79c6d6b48c36a119825, files: "src/lib/terminal-attachment-frozen-live.test.ts src/lib/__tests__/daemon-terminal-attachment-live.test.ts src/terminal/mirror/canonical-resize-publication-live.test.ts src/terminal/mirror/stock-split-resize-live.test.ts" }
-          - { name: "rest servers", ref: bd2c0bd2755840ecc1b4c79c6d6b48c36a119825, files: "src/lib/tmux-server-generation-runner-live.test.ts src/lib/tmux-server-owner-live.test.ts src/lib/embedded-tmux-server-owners-live.test.ts src/lib/__tests__/second-server-live.test.ts src/lib/__tests__/slow-tmux-live.test.ts src/lib/__tests__/server-returns-live.test.ts" }
-          - { name: "rest units 3 times, normal config", ref: bd2c0bd2755840ecc1b4c79c6d6b48c36a119825, files: "src/architecture/blocking-tmux.test.ts src/architecture/session-runtime-boundary.test.ts src/architecture/tmux-starts.test.ts src/lib/catalog-fleet-read.test.ts src/terminal/__tests__/native-runtime.test.ts src/terminal/__tests__/pty-tmux-attachment-launcher.test.ts src/terminal/__tests__/tmux-view-executor.test.ts" }
+          - { name: "rest servers", ref: 208df52b865941955017c69d59b638528a90ed0b, files: "src/lib/silent-tmux-live.test.ts src/lib/__tests__/second-server-live.test.ts src/lib/__tests__/server-returns-live.test.ts src/restore-unknown-tmux-live.test.ts" }
+          - { name: "rest units 3 times, normal config", ref: 208df52b865941955017c69d59b638528a90ed0b, files: "src/lib/refused-socket-lsof.test.ts src/lib/session-creation-server.test.ts src/lib/tmux-start.test.ts src/architecture/tmux-starts.test.ts" }
     steps:
       - uses: actions/checkout@v4
         with:
