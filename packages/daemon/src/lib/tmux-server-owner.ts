@@ -674,6 +674,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
       ];
     },
   });
+  // An owner that is ready after all goes as well: a stopped list disposes it.
   const giveUp = () => terminalInventoryRuntime.dispose();
   options.signal?.addEventListener("abort", giveUp);
   try {
@@ -694,7 +695,6 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     await observationSelector.start();
     observerStarted ??= observer.start();
     await observerStarted;
-    options.signal?.throwIfAborted();
   } catch (error) {
     await dispose();
     throw error;

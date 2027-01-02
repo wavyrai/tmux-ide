@@ -5,7 +5,7 @@
  */
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import {
@@ -243,6 +243,43 @@ describe.skipIf(!found).sequential.each([
     const stopped = await besideOthers(() => start(AbortSignal.timeout(200)));
     expect(stopped.result.status).toBe("rejected");
     expect(stopped.took).toBeLessThan(2_000);
+  });
+
+  it.skipIf(full)("a stop doesn't wait for the first list of an owner", async () => {
+    const frozen = join(root, "frozen");
+    const program = join(root, "tmux");
+    // It answers until the owner asks for the sessions.
+    writeFileSync(
+      program,
+      `#!/bin/sh
+case "$*" in *tmux-ide-session-v2*) : > '${frozen}'; kill -STOP ${serverPid};; esac
+exec '${executable}' "$@"
+`,
+      { mode: 0o755 },
+    );
+    const seen = await createTmuxServerProbe(program)({ kind: "path", path: socket });
+    const stop = new AbortController();
+    const { result, took } = await besideOthers(async () => {
+      const made = createNativeTmuxServerOwner({
+        environmentId: randomUUID(),
+        serverId: `tmux-server.${randomUUID().replaceAll("-", "")}`,
+        generation: randomUUID(),
+        tmuxAuthority: seen!.authority,
+        nativeServerIdentity: seen!.nativeServerIdentity,
+        stateDirectory: join(root, "state"),
+        webSocketUrl: "ws://127.0.0.1:1/v2/terminal/pane-streams/redeem",
+        signal: stop.signal,
+      });
+      made.catch(() => undefined);
+      await vi.waitFor(() => expect(existsSync(frozen)).toBe(true), { timeout: 5_000 });
+      stop.abort();
+      const from = performance.now();
+      await made.catch(() => undefined);
+      return performance.now() - from;
+    });
+    expect(took).toBeLessThan(10_000);
+    expect(result).toMatchObject({ status: "fulfilled" });
+    expect((result as PromiseFulfilledResult<number>).value).toBeLessThan(1_000);
   });
 
   it("a split keeps its size", async () => {

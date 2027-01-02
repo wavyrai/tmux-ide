@@ -91042,7 +91042,6 @@ async function createNativeTmuxServerOwner(options) {
     await observationSelector.start();
     observerStarted ??= observer.start();
     await observerStarted;
-    options.signal?.throwIfAborted();
   } catch (error) {
     await dispose2();
     throw error;

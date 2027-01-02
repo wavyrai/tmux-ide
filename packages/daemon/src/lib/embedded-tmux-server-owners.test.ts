@@ -117,6 +117,29 @@ describe("embedded owner initialization cleanup", () => {
     expect(mocks.probe).toHaveBeenCalledTimes(1);
     await embedded.dispose();
   });
+  it("gives up the owner that it is making when it stops (#1238)", async () => {
+    mocks.createNative.mockImplementation(
+      ({ signal }: { signal: AbortSignal }) =>
+        new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))),
+    );
+    const embedded = await createEmbeddedTmuxServerOwners({
+      environmentId: "00000000-0000-4000-8000-000000000001",
+      defaultAuthority: {
+        executablePath: "/fixture/tmux",
+        socketSelector: { kind: "path", path: "/fixture/socket" },
+      },
+      defaultGeneration: "00000000-0000-4000-8000-000000000002",
+      expectedDefaultProofDigest: null,
+      defaultOwner: { dispose: async () => {} } as Parameters<
+        typeof createEmbeddedTmuxServerOwners
+      >[0]["defaultOwner"],
+      stateDirectory: "/fixture",
+      webSocketBaseUrl: "ws://localhost:1234",
+    });
+    embedded.attach(createServer());
+    await vi.waitFor(() => expect(mocks.createNative).toHaveBeenCalledOnce());
+    await embedded.dispose();
+  });
   it("starts without the default, retired exactly once, if its scope fails before adoption (#1257)", async () => {
     const dispose = vi.fn(async () => {});
     const failure = new Error("inventory initialization failed");
