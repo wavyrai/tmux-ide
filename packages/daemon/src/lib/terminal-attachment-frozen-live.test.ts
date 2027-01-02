@@ -264,7 +264,7 @@ describe.skipIf(!found).sequential.each([
     };
     const run = createServerGenerationFencedTmuxAsyncRunner(
       seen!.authority,
-      seen!.nativeServerIdentity,
+      seen!.nativeServerIdentity!,
     );
     const resize = createGuardedNativeSplitResize({
       observation: () => observation as never,
