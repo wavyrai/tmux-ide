@@ -67,7 +67,10 @@ describe("createChatPane", () => {
   };
   const LAUNCH = ["-c", "/work", "-e", "TMUX_IDE_CHAT=1", "-e", "PATH=/usr/bin", ...COMMAND];
   const FIND = ["list-panes", "-a", "-F", `#{?${RUNS_CHAT},#{pane_id},-}`];
-  const silence = new TmuxReadStopped("tmux took too long");
+  const silence = Object.assign(new TmuxReadStopped("tmux took too long"), {
+    stdout: "",
+    stderr: "",
+  });
   const refused = new TmuxError("refused", "TMUX_UNAVAILABLE");
 
   it("splits with direct exec and marks the new pane, in one command line", async () => {

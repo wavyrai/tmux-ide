@@ -968,11 +968,6 @@ describe
         await waitForIdleShell(b, pane);
         return pane;
       };
-      const alive = (pane: string): boolean =>
-        b
-          .run(["list-panes", "-s", "-t", b.target.session, "-F", "#{pane_id}"])
-          .split("\n")
-          .includes(pane);
       const runtime = await b.start();
       const run = runtime["server"].current!.run;
       let fail: ((args: readonly string[]) => "throw" | null) | null = null;

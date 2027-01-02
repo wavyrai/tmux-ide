@@ -3,7 +3,7 @@ import { describe, expect, it, vi, type Mock } from "vitest";
 import { classifyTmuxError, TmuxError, type TmuxAnswer } from "@tmux-ide/tmux-bridge";
 import { TmuxReadStopped } from "./bounded-tmux-read.ts";
 import { createSessionCreationServer } from "./session-creation-server.ts";
-import { sessionTmuxRun, TmuxNotAnsweringError } from "./tmux-unanswered.ts";
+import { sessionTmuxError, sessionTmuxRun, TmuxNotAnsweringError } from "./tmux-unanswered.ts";
 
 const named = { executablePath: "/fixture/tmux", socketSelector: { kind: "name", name: "x" } };
 const atPath = { executablePath: "/fixture/tmux", socketSelector: { kind: "path", path: "/x" } };
@@ -55,6 +55,7 @@ describe("the runner of a new session", () => {
     const late = new TmuxReadStopped("late");
     const slow = sessionTmuxRun(() => Promise.reject(Object.assign(late, { stderr: "" })));
     await expect(slow([])).rejects.toBe(late);
+    expect(sessionTmuxError(late)).toBe(late);
   });
 
   it("proves nothing once the daemon stops", async () => {

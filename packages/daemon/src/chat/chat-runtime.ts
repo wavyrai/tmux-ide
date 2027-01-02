@@ -21,7 +21,7 @@ import {
   type TmuxRun,
 } from "./chat-panes.js";
 import {
-  sessionTmuxError,
+  sessionTmuxRun,
   TmuxNotAnsweringError,
   TmuxOutcomeUnknownError,
   tmuxUnanswered,
@@ -797,9 +797,8 @@ export class ChatRuntime implements ChatPaneBackend {
     missing: string,
   ): Promise<string> {
     try {
-      return await server.run(args, this.lifetime.signal);
-    } catch (cause) {
-      const error = sessionTmuxError(cause);
+      return await sessionTmuxRun(server.run, this.lifetime.signal)(args);
+    } catch (error) {
       if (!tmuxUnanswered(error)) throw new ChatPaneCreateError("bad_request", missing);
       const { message } = new TmuxNotAnsweringError(error, "no chat was started");
       throw new ChatPaneCreateError("workspace_unavailable", message);

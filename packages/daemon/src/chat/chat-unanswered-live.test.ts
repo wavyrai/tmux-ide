@@ -99,7 +99,7 @@ describe.skipIf(!hasTmux).sequential("a chat and a silent tmux", { timeout: 120_
           if (asked !== silentAt) return run();
           silences += 1;
           if (does) await run();
-          throw new TmuxReadStopped();
+          throw Object.assign(new TmuxReadStopped(), { stdout: "", stderr: "" });
         });
         let made = await r.create().catch((error: unknown) => {
           expect(error).toMatchObject({ name: "ChatPaneCreateError" });

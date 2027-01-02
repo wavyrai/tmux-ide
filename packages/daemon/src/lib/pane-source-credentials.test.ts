@@ -193,7 +193,10 @@ describe("PaneSourceCredentialAuthority", () => {
   });
 
   it.each([
-    ["in time", new TmuxReadStopped("tmux took too long")],
+    [
+      "in time",
+      Object.assign(new TmuxReadStopped("tmux took too long"), { stdout: "", stderr: "" }),
+    ],
     ["at all", new TmuxError("refused", "TMUX_UNAVAILABLE")],
   ])("says so when tmux does not answer %s, and knows the pane afterwards", async (_, silence) => {
     const f = fixture(1);

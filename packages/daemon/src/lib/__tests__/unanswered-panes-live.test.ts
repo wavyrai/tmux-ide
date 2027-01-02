@@ -54,14 +54,14 @@ describe.skipIf(!executable)("tmux that stops answering", { timeout: 120_000 }, 
     sent.push(args);
     const silent = asked === silentAt;
     if (fails?.when(args.join(" "))) throw new TmuxError("not now", fails.code);
-    if (silent && !does) throw new TmuxReadStopped();
+    if (silent && !does) throw Object.assign(new TmuxReadStopped(), { stdout: "", stderr: "" });
     try {
       const output = tmux(...args);
       if (!silent) return output;
     } catch (error) {
       throw classifyTmuxError(error);
     }
-    throw new TmuxReadStopped();
+    throw Object.assign(new TmuxReadStopped(), { stdout: "", stderr: "" });
   };
   let unseen = (): boolean => false;
   const fleet = async () =>
@@ -440,7 +440,7 @@ describe.skipIf(!executable)("tmux that stops answering", { timeout: 120_000 }, 
             const output = await run(args);
             if (lost || !listed().includes("%5")) return output;
             lost = true;
-            throw new TmuxReadStopped();
+            throw Object.assign(new TmuxReadStopped(), { stdout: "", stderr: "" });
           },
         },
       });

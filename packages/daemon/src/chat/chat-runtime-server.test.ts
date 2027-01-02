@@ -295,7 +295,10 @@ describe("the chat runtime's tmux server", () => {
 });
 
 describe("a tmux that does not answer about a chat (#1238)", () => {
-  const SILENT = new TmuxReadStopped("tmux took too long");
+  const SILENT = Object.assign(new TmuxReadStopped("tmux took too long"), {
+    stdout: "",
+    stderr: "",
+  });
   const REFUSED = new TmuxError("refused", "TMUX_UNAVAILABLE");
   const UNKNOWN = {
     code: "workspace_unavailable",
@@ -473,6 +476,15 @@ describe("a tmux that does not answer about a chat (#1238)", () => {
     expect(u.service.get(u.chatId)).toBeNull();
   });
 
+  it("says nothing about the pane once the daemon stops", async () => {
+    const server = fakeServer("1:100");
+    const b = await bench(server);
+    server.instead = () => b.runtime.dispose().then(() => Promise.reject(new Error("cancelled")));
+    await expect(b.runtime.create({ operationId: "op-1", intent })).rejects.toMatchObject({
+      code: "workspace_unavailable",
+    });
+  });
+
   it("stops without waiting for a pane that tmux does not make", async () => {
     const server = fakeServer("1:100");
     const b = await bench(server);
@@ -481,7 +493,9 @@ describe("a tmux that does not answer about a chat (#1238)", () => {
       if (!startsPlaceholder(args)) return null;
       asked.resolve();
       return new Promise((_, reject) => {
-        signal?.addEventListener("abort", () => reject(new TmuxReadStopped("stopped")));
+        signal?.addEventListener("abort", () =>
+          reject(Object.assign(new TmuxReadStopped("stopped"), { stdout: "", stderr: "" })),
+        );
       });
     };
     const made = b.chat();
