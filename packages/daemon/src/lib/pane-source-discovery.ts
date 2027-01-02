@@ -44,7 +44,7 @@ export class PaneSourceDiscovery {
         bounded.throwIfAborted();
         const fingerprint = JSON.stringify(rows.sort());
         if (this.#fingerprints.get(session) === fingerprint) continue;
-        await this.#authority.reconcileSessionAsync(session, bounded);
+        await this.#authority.reconcileSession(session, bounded);
         bounded.throwIfAborted();
         // Aliases can change while tmux is awaited. Never cache an ambiguous adoption.
         if (

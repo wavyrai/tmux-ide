@@ -45,13 +45,11 @@ it.each(["a:b", "$x", "$", "=y", "plain"])(
           mutate,
         });
 
-      const credentials = new PaneSourceCredentialAuthority({ run });
-      await selected(async () => credentials.reconcileSession(name));
+      const credentials = new PaneSourceCredentialAuthority({ run: async (args) => run(args) });
+      await selected(() => credentials.reconcileSession(name));
       const token = tmux("show-options", "-pqv", "-t", pane, PANE_SOURCE_CREDENTIAL_OPTION);
       expect(token).not.toBe("");
-      const binding = await selected(async () =>
-        credentials.resolveBinding(token, name, "pane.first"),
-      );
+      const binding = await selected(() => credentials.resolveBinding(token, name, "pane.first"));
       expect(binding?.semanticPaneId).toBe("pane.first");
 
       const registry = new WorkspaceRegistry({

@@ -2,7 +2,11 @@ import { WorkspaceMultiplexerError } from "../lib/workspace-multiplexer-verbs.ts
 import { Hono } from "hono";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import type { AutomationOperationIntent } from "@tmux-ide/contracts";
+import {
+  AUTOMATION_ERRORS_HEADER,
+  AUTOMATION_ERRORS_VERSION,
+  type AutomationOperationIntent,
+} from "@tmux-ide/contracts";
 import { mountAutomationRoutes } from "./automation.ts";
 import { InteractionEvidenceAuthority } from "../lib/interaction-evidence-authority.ts";
 import {
@@ -13,6 +17,7 @@ import type { NativeTmuxServerOwner } from "../lib/tmux-server-owner.ts";
 import type { TmuxServerOwners } from "../lib/tmux-server-owners.ts";
 import { SessionRuntimeIntentError } from "../terminal/session-runtime/semantic-mutation-executor.ts";
 import { PANE_SOURCE_CREDENTIAL_HEADER } from "../lib/pane-source-credentials.ts";
+import { TmuxNotAnsweringError } from "../lib/tmux-unanswered.ts";
 const base = "/api/v1/automation";
 function fixture(options: { capacity?: number; retentionMs?: number } = {}) {
   let now = 0;
@@ -43,9 +48,9 @@ function fixture(options: { capacity?: number; retentionMs?: number } = {}) {
       async (
         operationId: string,
         intent: { verb: string; submit?: boolean },
-        authority: { authorizeBeforeEffect: () => void },
+        authority: { authorizeBeforeEffect: () => void | Promise<void> },
       ) => {
-        authority.authorizeBeforeEffect();
+        await authority.authorizeBeforeEffect();
         const envelope = {
           operationId,
           daemonInstanceId: scope.generation,
@@ -84,7 +89,7 @@ function fixture(options: { capacity?: number; retentionMs?: number } = {}) {
           panes: rows.map((row) => ({ ...row, title: "\x1b[31mAgent\x1b[0m\n" })),
         })),
       },
-      resolveInteractionSource: vi.fn((token: string, workspace: string, pane: string) =>
+      resolveInteractionSource: vi.fn(async (token: string, workspace: string, pane: string) =>
         current && token === credential && workspace === "shared" && pane === "pane.shared"
           ? { endpoint, bindingId }
           : null,
@@ -331,7 +336,7 @@ describe("daemon automation routes", () => {
     const handle = await f.reserve(intent, "secret1");
     f.records[0]!.submit.mockImplementationOnce(async (_id, _intent, authority) => {
       f.records[1]!.retire();
-      authority.authorizeBeforeEffect();
+      await authority.authorizeBeforeEffect();
       throw new Error("private stderr");
     });
     expect(
@@ -342,6 +347,44 @@ describe("daemon automation routes", () => {
     ).json();
     expect(status.status).toBe("outcome-unknown");
     expect(JSON.stringify(status)).not.toContain("private");
+  });
+  it("sends nothing when the source's server goes while its credential is checked", async () => {
+    const f = fixture();
+    const intent = { ...f.intent, source: f.records[1]!.endpoint };
+    const handle = await f.reserve(intent, "secret1");
+    const resolve = vi.mocked(f.records[1]!.owner.resolveInteractionSource);
+    const answer = resolve.getMockImplementation()!;
+    let looks = 0;
+    resolve.mockImplementation(async (...args) => {
+      const binding = await answer(...args);
+      if ((looks += 1) === 2) f.records[1]!.retire();
+      return binding;
+    });
+    const body = { version: 1, handle, intent };
+    expect((await f.request("/execute", body, "owner", "secret1")).status).toBe(409);
+    expect(f.records[0]!.submit).not.toHaveBeenCalled();
+  });
+  it("lets the same handle send once tmux answers about its source again", async () => {
+    const f = fixture();
+    const intent = { ...f.intent, source: f.records[1]!.endpoint };
+    const handle = await f.reserve(intent, "secret1");
+    const resolve = vi.mocked(f.records[1]!.owner.resolveInteractionSource);
+    const answer = resolve.getMockImplementation()!;
+    // Silent at the look right before tmux gets the text.
+    let looks = 0;
+    resolve.mockImplementation(async (...args) => {
+      if ((looks += 1) === 4) throw new TmuxNotAnsweringError(new Error(""), "nothing was sent");
+      return answer(...args);
+    });
+    const headers = { [AUTOMATION_ERRORS_HEADER]: AUTOMATION_ERRORS_VERSION };
+    const execute = () =>
+      f.request("/execute", { version: 1, handle, intent }, "owner", "secret1", headers);
+    const silent = await execute();
+    expect([looks, silent.status, await silent.json()]).toEqual([
+      ...[4, 429],
+      { error: { code: "busy" } },
+    ]);
+    expect((await execute()).status).toBe(200);
   });
   it("never repeats a failed effect or retains private failure text", async () => {
     const f = fixture();

@@ -405,7 +405,7 @@ export interface AuthoredNativeCommandRequest extends PaneOperationControl {
 /** What the executor of an action decides while it waits for tmux. */
 export interface PaneOperationControl {
   /** Throws when the caller may not do this any more. */
-  readonly authorize?: () => void;
+  readonly authorize?: () => void | Promise<void>;
   readonly signal?: AbortSignal;
 }
 
@@ -709,7 +709,7 @@ export class WorkspaceMultiplexerAuthority {
       });
     }
     // The caller may have lost its right to this text while tmux was busy.
-    control.authorize?.();
+    await control.authorize?.();
     // Retain the latest output, never split a UTF-8 code point at the cut.
     let start = Math.max(0, bytes.byteLength - SESSION_RUNTIME_PANE_READ_MAX_BYTES);
     while (start < bytes.byteLength && (bytes[start]! & 0xc0) === 0x80) start++;

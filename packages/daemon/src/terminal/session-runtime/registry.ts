@@ -57,6 +57,7 @@ import type { PaneStreamMirror } from "../pane-stream/pane-stream-websocket.ts";
 import {
   SessionSemanticMutationExecutor,
   type SessionRuntimeIntentResult,
+  type AuthorizeBeforeEffect,
   type SessionRuntimeAutomationAuthority,
   type SessionRuntimeInteractionContext,
   type SessionRuntimeTmuxObservation,
@@ -858,7 +859,7 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
     operationId: string,
     rawIntent: SessionRuntimeSemanticIntent,
     semanticPaneId: string,
-    authorizeBeforeEffect?: () => void,
+    authorizeBeforeEffect?: AuthorizeBeforeEffect,
     sourceBinding?: SessionRuntimeInteractionContext["source"],
   ): Promise<SessionRuntimeIntentResult> {
     const intent = SessionRuntimeSemanticIntentSchemaZ.parse(rawIntent);

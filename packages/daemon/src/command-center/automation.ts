@@ -29,6 +29,7 @@ import { SessionRuntimeIntentError } from "../terminal/session-runtime/semantic-
 import type { NativeTmuxServerOwner } from "../lib/tmux-server-owner.ts";
 import { TmuxServerOwners } from "../lib/tmux-server-owners.ts";
 import { PANE_SOURCE_CREDENTIAL_HEADER } from "../lib/pane-source-credentials.ts";
+import { TmuxNotAnsweringError } from "../lib/tmux-unanswered.ts";
 import { noInputRefusal } from "../lib/pane-no-input.ts";
 import { requestHasAuthority } from "./owner-authority.ts";
 
@@ -140,7 +141,7 @@ export function mountAutomationRoutes(app: Hono, options: AutomationRoutesOption
     }
     const source =
       intent.source && credential
-        ? sourceOwner!.resolveInteractionSource(
+        ? await sourceOwner!.resolveInteractionSource(
             credential,
             intent.source.workspaceName,
             intent.source.semanticPaneId,
@@ -148,29 +149,32 @@ export function mountAutomationRoutes(app: Hono, options: AutomationRoutesOption
         : null;
     if (intent.source && (!source || !same(source.endpoint, intent.source)))
       throw new AutomationRequestError("invalid-source");
-    const authorizeBeforeEffect = () => {
+    const assertCurrent = () => {
       if (
         ownerFor(intent.target, "invalid-target") !== target ||
         !target.interactionEvidence?.isCurrent(intent.target)
       )
         throw new AutomationRequestError("invalid-target");
-      if (intent.source) {
-        if (ownerFor(intent.source, "invalid-source") !== sourceOwner)
-          throw new AutomationRequestError("invalid-source");
-        const current = sourceOwner!.resolveInteractionSource(
-          credential!,
-          intent.source.workspaceName,
-          intent.source.semanticPaneId,
-        );
-        if (
-          !current ||
-          !same(current, source) ||
-          !sourceOwner!.interactionEvidence?.isCurrent(intent.source)
-        )
-          throw new AutomationRequestError("invalid-source");
-      }
+      if (
+        intent.source &&
+        (ownerFor(intent.source, "invalid-source") !== sourceOwner ||
+          !sourceOwner?.interactionEvidence?.isCurrent(intent.source))
+      )
+        throw new AutomationRequestError("invalid-source");
     };
-    authorizeBeforeEffect();
+    const authorizeBeforeEffect = async () => {
+      assertCurrent();
+      if (!intent.source) return;
+      const current = await sourceOwner!.resolveInteractionSource(
+        credential!,
+        intent.source.workspaceName,
+        intent.source.semanticPaneId,
+      );
+      if (!current || !same(current, source)) throw new AutomationRequestError("invalid-source");
+      // Both can have gone while tmux was asked.
+      assertCurrent();
+    };
+    await authorizeBeforeEffect();
     return { target, source, authorizeBeforeEffect, fingerprint: JSON.stringify([intent, source]) };
   };
   app.get(
@@ -194,7 +198,7 @@ export function mountAutomationRoutes(app: Hono, options: AutomationRoutesOption
               );
               if (!endpoint) continue;
               if (credential) {
-                const binding = owner.resolveInteractionSource(
+                const binding = await owner.resolveInteractionSource(
                   credential,
                   endpoint.workspaceName,
                   endpoint.semanticPaneId,
@@ -253,7 +257,7 @@ export function mountAutomationRoutes(app: Hono, options: AutomationRoutesOption
           async (operationId) => {
             let sent = false;
             try {
-              authority.authorizeBeforeEffect();
+              await authority.authorizeBeforeEffect();
               const intent =
                 request.intent.kind === "read"
                   ? {
@@ -306,7 +310,10 @@ export function mountAutomationRoutes(app: Hono, options: AutomationRoutesOption
               return { kind: "send", submitted: receipt.submitted };
             } catch (error) {
               const outcome = error instanceof SessionRuntimeIntentError ? error.outcome : null;
-              if (outcome === "busy") throw new AutomationOperationBusyError();
+              const cause = error instanceof SessionRuntimeIntentError ? error.cause : error;
+              // Nothing was sent, and the same handle can be used again.
+              if (outcome === "busy" || cause instanceof TmuxNotAnsweringError)
+                throw new AutomationOperationBusyError();
               // Registry may retain a rejection; never retain tmux stderr or captured content.
               throw new AutomationRequestError(
                 sent || outcome === "unknown"

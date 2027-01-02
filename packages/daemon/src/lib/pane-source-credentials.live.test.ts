@@ -14,7 +14,7 @@ import {
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 
 describe.skipIf(!hasTmux).sequential("pane source credentials, live tmux", () => {
-  it("reconciles every window and rotates only a pane whose installed option changed", () => {
+  it("reconciles every window and rotates only a pane whose installed option changed", async () => {
     const socketName = `zz-m56-pane-windows-${process.pid}-${randomUUID().slice(0, 8)}`;
     const session = `m56-pane-windows-${randomUUID().slice(0, 8)}`;
     const run = (args: readonly string[]): string => {
@@ -52,16 +52,20 @@ describe.skipIf(!hasTmux).sequential("pane source credentials, live tmux", () =>
       run(["set-option", "-p", "-t", firstPane, "@tmux_ide_pane_id", "pane.first"]);
       run(["set-option", "-p", "-t", secondPane, "@tmux_ide_pane_id", "pane.second"]);
 
-      const authority = new PaneSourceCredentialAuthority({ run });
-      authority.rotateSession(session);
+      const authority = new PaneSourceCredentialAuthority({ run: async (args) => run(args) });
+      await authority.reconcileSession(session);
       const credential = (paneId: string) =>
         run(["display-message", "-p", "-t", paneId, `#{${PANE_SOURCE_CREDENTIAL_OPTION}}`]).trim();
       const firstToken = credential(firstPane);
       const secondToken = credential(secondPane);
       expect(firstToken).toMatch(/^[A-Za-z0-9_-]{43}$/u);
       expect(secondToken).toMatch(/^[A-Za-z0-9_-]{43}$/u);
-      expect(authority.resolve(firstToken, session, "pane.first")).toBe("pane.first");
-      expect(authority.resolve(secondToken, session, "pane.second")).toBe("pane.second");
+      expect(await authority.resolveBinding(firstToken, session, "pane.first")).toMatchObject({
+        semanticPaneId: "pane.first",
+      });
+      expect(await authority.resolveBinding(secondToken, session, "pane.second")).toMatchObject({
+        semanticPaneId: "pane.second",
+      });
 
       run([
         "set-option",
@@ -71,13 +75,17 @@ describe.skipIf(!hasTmux).sequential("pane source credentials, live tmux", () =>
         PANE_SOURCE_CREDENTIAL_OPTION,
         "same-user-option-churn",
       ]);
-      authority.reconcileSession(session);
+      await authority.reconcileSession(session);
       expect(credential(firstPane)).toBe(firstToken);
       const rotatedSecondToken = credential(secondPane);
       expect(rotatedSecondToken).not.toBe(secondToken);
-      expect(authority.resolve(firstToken, session, "pane.first")).toBe("pane.first");
-      expect(authority.resolve(secondToken, session, "pane.second")).toBeNull();
-      expect(authority.resolve(rotatedSecondToken, session, "pane.second")).toBe("pane.second");
+      expect(await authority.resolveBinding(firstToken, session, "pane.first")).toMatchObject({
+        semanticPaneId: "pane.first",
+      });
+      expect(await authority.resolveBinding(secondToken, session, "pane.second")).toBeNull();
+      expect(
+        await authority.resolveBinding(rotatedSecondToken, session, "pane.second"),
+      ).toMatchObject({ semanticPaneId: "pane.second" });
       authority.dispose();
     } finally {
       cleanup();
@@ -105,7 +113,7 @@ describe.skipIf(!hasTmux).sequential("pane source credentials, live tmux", () =>
     run(["set-option", "-p", "-t", sourcePane, "@tmux_ide_pane_id", "pane.editor"]);
     run(["set-option", "-p", "-t", targetPane, "@tmux_ide_pane_id", "pane.tests"]);
 
-    let authority = new PaneSourceCredentialAuthority({ run });
+    let authority = new PaneSourceCredentialAuthority({ run: async (args) => run(args) });
     const receipts: InteractionReceipt[] = [];
     let sequence = 0;
     let registry!: SessionRuntimeRegistry;
@@ -155,12 +163,12 @@ describe.skipIf(!hasTmux).sequential("pane source credentials, live tmux", () =>
     const backend = createSessionRuntimeMultiplexerBackend({
       registry,
       resolveSession: (workspaceName) => (workspaceName === "alpha" ? session : null),
-      resolvePaneSourceCredential: (credential, resolvedSession, claimedSource) =>
-        authority.resolve(credential, resolvedSession, claimedSource),
-      resolvePaneSourceBinding: (credential, resolvedSession, claimedSource) => {
-        const grant = authority.resolveBinding(credential, resolvedSession, claimedSource);
-        return grant
-          ? {
+      resolvePaneSource: async (credential, resolvedSession, claimedSource) => {
+        const grant = await authority.resolveBinding(credential, resolvedSession, claimedSource);
+        return (
+          grant && {
+            semanticPaneId: grant.semanticPaneId,
+            binding: {
               endpoint: testInteractionContext({
                 verb: "workspace.pane.read",
                 workspaceName: "alpha",
@@ -169,8 +177,9 @@ describe.skipIf(!hasTmux).sequential("pane source credentials, live tmux", () =>
               }).destination,
               bindingId: grant.bindingId,
               agentRunId: null,
-            }
-          : null;
+            },
+          }
+        );
       },
     });
     const sendIntent = (text: string): SessionRuntimeSemanticIntent => ({
@@ -184,7 +193,7 @@ describe.skipIf(!hasTmux).sequential("pane source credentials, live tmux", () =>
     });
 
     try {
-      authority.rotateSession(session);
+      await authority.reconcileSession(session);
       const oldCredential = run([
         "display-message",
         "-p",
@@ -214,15 +223,16 @@ describe.skipIf(!hasTmux).sequential("pane source credentials, live tmux", () =>
         endpoints: { source: { workspaceName: "alpha", semanticPaneId: "pane.editor" } },
         actor: {
           kind: "cooperative",
-          bindingId: authority.resolveBinding(oldCredential, session, "pane.editor")!.bindingId,
+          bindingId: (await authority.resolveBinding(oldCredential, session, "pane.editor"))!
+            .bindingId,
         },
       });
 
       // A daemon generation restart replaces the in-memory authority and
       // rotates pane options without owning or restarting the tmux server.
       authority.dispose();
-      authority = new PaneSourceCredentialAuthority({ run });
-      authority.rotateSession(session);
+      authority = new PaneSourceCredentialAuthority({ run: async (args) => run(args) });
+      await authority.reconcileSession(session);
       expect(run(["has-session", "-t", session])).toBe("");
       expect(
         run([

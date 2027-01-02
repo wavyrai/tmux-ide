@@ -41,7 +41,13 @@ export class TmuxSessionUnknownError extends TmuxOutcomeUnknownError {
   }
 }
 
-/** Failures as `runTmuxBinary` gives them. One that isn't tmux's own answer stays as it is. */
+/** A failure as `runTmuxBinary` gives it. One that isn't tmux's own answer stays as it is. */
+export function sessionTmuxError(error: unknown): unknown {
+  const byTmux = typeof (error as { stderr?: unknown } | null)?.stderr === "string";
+  return byTmux ? classifyTmuxError(error) : error;
+}
+
+/** The runner with its failures told apart. */
 export function sessionTmuxRun(run: AsyncRunner, signal?: AbortSignal): SessionTmuxRun {
   return async (args) => {
     try {
@@ -49,8 +55,7 @@ export function sessionTmuxRun(run: AsyncRunner, signal?: AbortSignal): SessionT
     } catch (error) {
       if (error instanceof TmuxReadStopped) throw error;
       if (signal?.aborted) throw new TmuxReadStopped("The daemon stops", { cause: error });
-      const byTmux = typeof (error as { stderr?: unknown } | null)?.stderr === "string";
-      throw byTmux ? classifyTmuxError(error) : error;
+      throw sessionTmuxError(error);
     }
   };
 }

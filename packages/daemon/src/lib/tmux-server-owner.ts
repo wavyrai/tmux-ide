@@ -349,11 +349,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     if (disposed) throw new Error("Tmux server owner is retired");
   };
   const sourceCredentials = new PaneSourceCredentialAuthority({
-    run: (args) => {
-      assertOpen();
-      return generationRun(args);
-    },
-    runAsync: async (args, signal, runOptions) => {
+    run: async (args, signal, runOptions) => {
       assertOpen();
       const output = await generationRunAsync(
         args,
@@ -592,11 +588,14 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     semanticPaneCatalog: terminalInventoryRuntime.semanticPaneCatalog,
   });
   const backend = createSessionRuntimeMultiplexerBackend({
-    resolvePaneSourceCredential: (credential, session, claimed) =>
-      sourceCredentials.resolve(credential, session, claimed),
-    resolvePaneSourceBinding: (credential, session, claimed) => {
-      const grant = sourceCredentials.resolveBinding(credential, session, claimed);
-      return grant ? interactionEvidence.captureSourceBinding(grant) : null;
+    resolvePaneSource: async (credential, session, claimed) => {
+      const grant = await sourceCredentials.resolveBinding(credential, session, claimed);
+      return (
+        grant && {
+          semanticPaneId: grant.semanticPaneId,
+          binding: interactionEvidence.captureSourceBinding(grant),
+        }
+      );
     },
     registry: sessionRuntimeRegistry,
     resolveSession: (name) => workspaceRegistry.get(name)?.sessionName ?? null,
@@ -682,7 +681,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     for (const workspace of workspaceRegistry.list()) {
       if (startupSignal.aborted) break;
       try {
-        await sourceCredentials.reconcileSessionAsync(workspace.sessionName, startupSignal);
+        await sourceCredentials.reconcileSession(workspace.sessionName, startupSignal);
       } catch {
         // A failed grant is unavailable; request-time reconciliation can retry.
       }
@@ -823,16 +822,20 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     get interactionEvidence(): InteractionEvidenceAuthority | null {
       return disposed ? null : interactionEvidence;
     },
-    resolveInteractionSource: (
+    resolveInteractionSource: async (
       credential: string,
       workspaceName: string,
       claimedSemanticPaneId: string,
-    ): ReturnType<InteractionEvidenceAuthority["captureSourceBinding"]> => {
+    ): Promise<ReturnType<InteractionEvidenceAuthority["captureSourceBinding"]>> => {
       if (disposed) return null;
       const session = workspaceRegistry.get(workspaceName)?.sessionName;
       if (!session) return null;
-      const grant = sourceCredentials.resolveBinding(credential, session, claimedSemanticPaneId);
-      return grant ? interactionEvidence.captureSourceBinding(grant) : null;
+      const grant = await sourceCredentials.resolveBinding(
+        credential,
+        session,
+        claimedSemanticPaneId,
+      );
+      return grant && !disposed ? interactionEvidence.captureSourceBinding(grant) : null;
     },
     multiplexerBackend,
     sessionRuntimeRegistry,
