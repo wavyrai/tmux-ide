@@ -14,8 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest servers", ref: 208df52b865941955017c69d59b638528a90ed0b, files: "src/lib/silent-tmux-live.test.ts src/lib/__tests__/second-server-live.test.ts src/lib/__tests__/server-returns-live.test.ts src/restore-unknown-tmux-live.test.ts" }
-          - { name: "rest units 3 times, normal config", ref: 208df52b865941955017c69d59b638528a90ed0b, files: "src/lib/refused-socket-lsof.test.ts src/lib/session-creation-server.test.ts src/lib/tmux-start.test.ts src/architecture/tmux-starts.test.ts" }
+          - { name: "rest chats", ref: 1b7cd5d83cd85c1e241acdb309ac0abd42e31042, files: "src/chat/chat-agent-state-live.test.ts src/chat/chat-panes-live.test.ts src/chat/chat-runtime-live.test.ts src/chat/chat-unanswered-live.test.ts src/lib/__tests__/chat-pane-daemon-live.test.ts" }
+          - { name: "rest takeover 3 times", ref: 1b7cd5d83cd85c1e241acdb309ac0abd42e31042, files: "src/chat/chat-takeover-live.test.ts src/chat/chat-runtime-scope-live.test.ts" }
+          - { name: "rest credentials", ref: 1b7cd5d83cd85c1e241acdb309ac0abd42e31042, files: "src/lib/pane-io-live.test.ts src/lib/pane-source-credentials-frozen-live.test.ts src/lib/exact-session-target-live.test.ts src/lib/__tests__/project-actions-frozen-tmux-live.test.ts" }
+          - { name: "rest panes", ref: 1b7cd5d83cd85c1e241acdb309ac0abd42e31042, files: "src/lib/__tests__/unanswered-panes-live.test.ts src/lib/__tests__/close-renamed-session-live.test.ts src/lib/tmux-server-owner-live.test.ts src/lib/tmux-server-session-open-live.test.ts src/lib/tmux-session-mutation-fence-names-live.test.ts src/lib/__tests__/slow-tmux-live.test.ts" }
+          - { name: "rest units 3 times, normal config", ref: 1b7cd5d83cd85c1e241acdb309ac0abd42e31042, files: "src/chat/chat-panes.test.ts src/chat/chat-runtime-agent-state.test.ts src/chat/chat-runtime-server.test.ts src/command-center/automation.test.ts src/lib/pane-source-credentials.test.ts src/lib/pane-source-credentials.live.test.ts src/lib/pane-source-discovery.test.ts src/lib/pane-tmux.test.ts src/lib/session-creation-server.test.ts src/lib/pane-request-marks.test.ts src/lib/fleet-lifecycle-authority.test.ts src/lib/__tests__/workspace-pane-creation.test.ts src/lib/archive-file.test.ts src/architecture/tmux-starts.test.ts" }
     steps:
       - uses: actions/checkout@v4
         with:
