@@ -54,7 +54,7 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
     const runtime = await ChatRuntime.start({
       service,
       socketPath: b.socketPath,
-      run: b.run,
+      run: b.tmux,
       cli: b.cli,
       paneEnv: b.paneEnv,
       watchIntervalMs: 100,

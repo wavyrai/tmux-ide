@@ -116,7 +116,7 @@ describe.skipIf(!hasTmux).sequential("a session that does not run", () => {
       },
     ],
     ["opening the sidebar", () => expect(() => openSidebarPane("twin", root, 20, null)).toThrow()],
-    ["pane credentials", () => expect(() => credentials().reconcileSession("twin")).toThrow()],
+    ["pane credentials", () => expect(credentials().reconcileSession("twin")).rejects.toThrow()],
   ];
   it.each(calls)("%s", async (_name, call) => {
     const before = state();

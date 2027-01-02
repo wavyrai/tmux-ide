@@ -6,9 +6,9 @@
  * archive for as long as the other process runs. In a container the next daemon
  * often has the very same number. So this also looks at who the owner can be.
  */
-import { execFile } from "node:child_process";
 import { lstatSync, readdirSync, readFileSync, rmdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
+import { runProgram } from "@tmux-ide/tmux-bridge";
 import { ArchiveError } from "./archive-error.ts";
 import { acquirePrivateOperationLock, LOCK_TIMED_OUT } from "./private-operation-lock.ts";
 
@@ -92,18 +92,13 @@ function remove(lock: string, owner: Owner): void {
 }
 
 /** Whether the process with this number is another one than the owner. What can't be read proves nothing. */
-function startedLater({ pid, askedAt }: Owner): Promise<boolean> {
-  return new Promise((resolve) => {
-    execFile(
-      "/bin/ps",
-      ["-o", "lstart=", "-p", String(pid)],
-      // Without TZ it writes the system's local time, which needn't be ours.
-      { timeout: 3_000, killSignal: "SIGKILL", env: { LC_ALL: "C", TZ: "UTC" } },
-      (error, stdout) => {
-        // `ps` gives whole seconds, and on Linux one too many at times: without the
-        // margin, an owner that had only just started would lose its lock.
-        resolve(!error && Date.parse(`${stdout.trim()} UTC`) > askedAt + 1_000);
-      },
-    );
-  });
+async function startedLater({ pid, askedAt }: Owner): Promise<boolean> {
+  const started = await runProgram("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
+    limitMs: 3_000,
+    // Without TZ it writes the system's local time, which needn't be ours.
+    environment: { LC_ALL: "C", TZ: "UTC" },
+  }).catch(() => "");
+  // `ps` gives whole seconds, and on Linux one too many at times: without the
+  // margin, an owner that had only just started would lose its lock.
+  return Date.parse(`${started.trim()} UTC`) > askedAt + 1_000;
 }

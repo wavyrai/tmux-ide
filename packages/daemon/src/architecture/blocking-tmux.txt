@@ -11,12 +11,8 @@ lib/canonical-daemon-bootstrap.ts: defaultDependencies, createPinnedWorkspaceTmu
 lib/daemon-embed.ts: startEmbeddedDaemonGeneration, catalogTmuxRunner -> assertSessionAtStart
 lib/daemon-embed.ts: startEmbeddedDaemonGeneration, catalogTmuxRunner -> createTmuxAuthorityReplacementProbe
 lib/daemon-embed.ts: startEmbeddedDaemonGeneration, catalogTmuxRunner -> readTmuxAtStart
-# Open: step 8 of #1238.
-lib/daemon-embed.ts: startEmbeddedDaemonGeneration, nativeGenerationTmuxRunner -> PaneSourceCredentialAuthority
 # At the start, before the daemon listens.
 lib/daemon-embed.ts: startEmbeddedDaemonGeneration, nativeGenerationTmuxRunner -> replaceOtherUpdater
-# Open: step 8 of #1238.
-lib/daemon-embed.ts: startEmbeddedDaemonGeneration, nativeGenerationTmuxRunner -> startChatRuntime
 # At the start, before the daemon listens.
 lib/daemon-embed.ts: startEmbeddedDaemonGeneration, registryTmuxRunner -> readWorkspaceRegistrySessionInventory
 # What the lines above and below call.
@@ -25,9 +21,6 @@ lib/tmux-here.ts: onTmuxHere, onSurroundingTmux
 lib/tmux-here.ts: readTmuxHere, onTmuxHere
 lib/tmux-here.ts: readTmuxHere, readTmux -> onTmuxHere
 lib/tmux-server-generation-runner.ts: createServerGenerationFencedTmuxRunner, run -> command.verify
-# Open: step 8 of #1238. The first line is what the chats get.
-lib/tmux-server-owner.ts: createNativeTmuxServerOwner, generationRun
-lib/tmux-server-owner.ts: createNativeTmuxServerOwner, generationRun -> PaneSourceCredentialAuthority
 # What the lines above call.
 lib/workspace-pane-creation.ts: createPinnedWorkspaceTmuxRunner, runTmuxBinary -> String
 # For a command beside the daemon. The daemon gives its list at the start.

@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import * as fs from "node:fs";
@@ -22,13 +22,14 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runProgram } from "@tmux-ide/tmux-bridge";
 import type { ArchiveError } from "./archive-error.ts";
 import { archivePath, changeArchive, loadArchive } from "./archive-file.ts";
 import type { ArchiveEntry } from "./archive-record.ts";
 
-vi.mock("node:child_process", async (importOriginal) => {
-  const original = await importOriginal<typeof import("node:child_process")>();
-  return { ...original, execFile: vi.fn(original.execFile) };
+vi.mock("@tmux-ide/tmux-bridge", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@tmux-ide/tmux-bridge")>();
+  return { ...original, runProgram: vi.fn(original.runProgram) };
 });
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs")>();
@@ -572,10 +573,10 @@ describe("a lock that was left behind", () => {
 
   /** What `ps` answers about the owner, once; `during` runs before it answers. */
   function psSays(start: string, during = () => {}): void {
-    vi.mocked(execFile).mockImplementationOnce(((...args: unknown[]) => {
+    vi.mocked(runProgram).mockImplementationOnce(async () => {
       during();
-      (args[3] as (error: null, stdout: string) => void)(null, `${start}\n`);
-    }) as unknown as typeof execFile);
+      return `${start}\n`;
+    });
   }
 
   it("isn't taken from a new owner that came while the old one was looked up", async () => {
@@ -586,6 +587,14 @@ describe("a lock that was left behind", () => {
       rmSync(`${path}.lock`, { recursive: true });
       owner = leave(pid, 0);
     });
+    await expect(change(50)).rejects.toMatchObject({ code: "ARCHIVE_BUSY" });
+    expect(readFileSync(owner, "utf8")).toBe(`${pid}\n`);
+  });
+
+  it("isn't taken when `ps` doesn't answer", async () => {
+    const pid = await stranger();
+    const owner = leave(pid, 60_000);
+    vi.mocked(runProgram).mockRejectedValueOnce(new Error("ps did not answer"));
     await expect(change(50)).rejects.toMatchObject({ code: "ARCHIVE_BUSY" });
     expect(readFileSync(owner, "utf8")).toBe(`${pid}\n`);
   });

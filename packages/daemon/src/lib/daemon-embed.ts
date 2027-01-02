@@ -35,7 +35,10 @@ import { createOwnedViewerAdapterFactory } from "./owned-viewer-factory.ts";
 import { publishOwnerInteractionReceipt } from "./interaction-receipt-publication.ts";
 import { createAuthoredNativeCommandRunner } from "./authored-native-command-runner.ts";
 import { createPaneTmux } from "./pane-tmux.ts";
-import type { AuthoredExecutionContext } from "../terminal/session-runtime/semantic-mutation-executor.ts";
+import type {
+  AuthoredExecutionContext,
+  AuthorizeBeforeEffect,
+} from "../terminal/session-runtime/semantic-mutation-executor.ts";
 import { AuthoredNativeReceiptEnricher } from "./authored-native-receipt-staging.ts";
 import {
   OwnerInteractionObservation,
@@ -1416,8 +1419,7 @@ async function startEmbeddedDaemonGeneration(
         : { status: "unavailable", detail: "tmux did not answer at the start" },
     );
     const paneSourceCredentials = new PaneSourceCredentialAuthority({
-      run: (args) => nativeGenerationTmuxRunner(args),
-      runAsync: (args, signal, options) => fleetFactsTmuxRunner(args, signal, options),
+      run: fleetFactsTmuxRunner,
     });
     const sourceDiscovery = new PaneSourceDiscovery(paneSourceCredentials, () =>
       workspaceRegistry.list(),
@@ -1485,12 +1487,10 @@ async function startEmbeddedDaemonGeneration(
       // Without a server yet, onDefaultServerOwner below gives the chats theirs.
       ...(initialNativeServerIdentity
         ? {
-            run: nativeGenerationTmuxRunner,
+            run: (args, signal) => fleetFactsTmuxRunner(args, signal),
             serverIdentity: chatServerIdentity(initialNativeServerIdentity),
           }
         : { run: null }),
-      // The same server, without blocking.
-      runAsync: (args, signal) => fleetFactsTmuxRunner(args, signal),
       workspaces: workspaceRegistry,
       ...(opts.chatPlaceholderCli && { cli: opts.chatPlaceholderCli }),
       log: (message) => logger.warn("chat", message),
@@ -1752,7 +1752,7 @@ async function startEmbeddedDaemonGeneration(
         intent: SessionRuntimeSemanticIntent,
         timing?: Parameters<typeof workspaceMultiplexer.mutateWindowLink>[2],
         execution?: AuthoredExecutionContext,
-        authorizeBeforeEffect?: () => void,
+        authorizeBeforeEffect?: AuthorizeBeforeEffect,
         signal?: AbortSignal,
       ) => {
         if (intent.verb === "workspace.window.split.resize") {
@@ -2151,18 +2151,19 @@ async function startEmbeddedDaemonGeneration(
         registry: sessionRuntimeRegistry,
         resolveSession: (workspaceName) =>
           workspaceRegistry.get(workspaceName)?.sessionName ?? null,
-        resolvePaneSourceBinding: (credential, resolvedSession, claimedSource) => {
-          const grant = paneSourceCredentials.resolveBinding(
+        resolvePaneSource: async (credential, resolvedSession, claimedSource) => {
+          const grant = await paneSourceCredentials.resolveBinding(
             credential,
             resolvedSession,
             claimedSource,
           );
-          return grant && interactionEvidence
-            ? interactionEvidence.captureSourceBinding(grant)
-            : null;
+          return (
+            grant && {
+              semanticPaneId: grant.semanticPaneId,
+              binding: interactionEvidence?.captureSourceBinding(grant) ?? null,
+            }
+          );
         },
-        resolvePaneSourceCredential: (credential, resolvedSession, claimedSource) =>
-          paneSourceCredentials.resolve(credential, resolvedSession, claimedSource),
       });
       const actionBackend = {
         mutate: withSessionNames(
@@ -2197,10 +2198,9 @@ async function startEmbeddedDaemonGeneration(
           // A client can be waiting for its answer.
           requestFleetFactsRead();
           sessionCreationServer.use(tmux);
-          chatRuntime?.useServer({
+          void chatRuntime?.useServer({
             identity: chatServerIdentity(tmux.identity),
-            run: tmux.run,
-            runAsync: (args, signal) => tmux.runAsync(args, signal),
+            run: (args, signal) => tmux.runAsync(args, signal),
             workspaces: { get: (name) => discovered.get(name) ?? workspaceRegistry.get(name) },
           });
         },
@@ -2288,15 +2288,17 @@ async function startEmbeddedDaemonGeneration(
           },
           submitAutomationIntent: (operationId, intent, authority) =>
             sessionRuntimeRegistry!.submitAutomationIntent(operationId, intent, authority),
-          resolveInteractionSource: (credential, workspaceName, claimedSemanticPaneId) => {
+          resolveInteractionSource: async (credential, workspaceName, claimedSemanticPaneId) => {
             const session = workspaceRegistry.get(workspaceName)?.sessionName;
             if (!session || !interactionEvidence) return null;
-            const grant = paneSourceCredentials.resolveBinding(
+            const grant = await paneSourceCredentials.resolveBinding(
               credential,
               session,
               claimedSemanticPaneId,
             );
-            return grant ? interactionEvidence.captureSourceBinding(grant) : null;
+            return grant && interactionEvidence
+              ? interactionEvidence.captureSourceBinding(grant)
+              : null;
           },
           interactionReceipts,
           resolveNativeSurfaceContext: createNativeSurfaceContextResolver({
@@ -2863,7 +2865,7 @@ async function startEmbeddedDaemonGeneration(
               workspaceRegistry.list().map((workspace) => workspace.sessionName),
             reconcileCredentials: async (workspaceSession, signal) => {
               try {
-                await paneSourceCredentials.reconcileSessionAsync(workspaceSession, signal);
+                await paneSourceCredentials.reconcileSession(workspaceSession, signal);
               } catch (error) {
                 // Registry/session races are idempotent; transport/resource
                 // failures must escape so this state is retried next cycle.

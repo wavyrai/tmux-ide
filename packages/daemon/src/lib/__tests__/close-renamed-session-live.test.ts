@@ -3,10 +3,15 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { fleetSessionIdForName } from "../../command-center/resources/fleet-catalog.ts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
-import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+import { liveSessionIdForNativeIdentity } from "../live-session-identity.ts";
+import {
+  getDefaultWorkspaceRegistry,
+  WorkspaceRegistry,
+  _setDefaultWorkspaceRegistryForTests,
+} from "../workspace-registry.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 
@@ -81,6 +86,53 @@ describe.skipIf(!executable).sequential("closing a renamed session", { timeout: 
         intent: { verb: "workspace.session.kill", workspaceName },
       });
   };
+
+  it("makes no pane in a session that took the name after it was selected", async () => {
+    tmux("new-session", "-d", "-s", "work", "cat");
+    await request("/api/v2/action/workspace.promote", { sessionId: fleetSessionIdForName("work") });
+    const registry = getDefaultWorkspaceRegistry();
+    const workspaceName = registry.list().find((item) => item.sessionName === "work")!.name;
+    const { servers } = (await request("/api/v1/tmux-servers")) as unknown as { servers: Server[] };
+    const { serverId, generation } = servers[0]!;
+    const scope = `/api/v1/tmux-servers/${serverId}/${generation}`;
+    await request(`${scope}/catalog`);
+    const live = liveSessionIdForNativeIdentity(
+      ...(tmux(
+        ...["display-message", "-p", "-t", "=work:"],
+        "#{pid} #{session_id} #{session_created}",
+      ).split(" ") as [string, string, string]),
+    );
+    const make = () =>
+      request(`${scope}/panes/create?liveSessionId=${live}`, {
+        ...{ operationId: randomUUID(), expectedDaemonInstanceId: generation },
+        intent: { workspaceName, kind: "terminal", placement: { kind: "window" } },
+      });
+    const panes = (session: string) =>
+      tmux("list-panes", "-s", "-t", `=${session}:`, "-F", "x").split("\n").length;
+    expect(JSON.stringify(await make())).toContain('"outcome":"created"');
+    expect(panes("work")).toBe(2);
+
+    const get = registry.get.bind(registry);
+    let asked = 0;
+    const replaced = vi.spyOn(registry, "get").mockImplementation((name) => {
+      // Once the session was selected, as its pane is made.
+      const byPane = new Error().stack!.includes("workspace-pane-creation");
+      if (name === workspaceName && byPane && (asked += 1) === 1) {
+        tmux("rename-session", "-t", "=work", "first");
+        tmux("new-session", "-d", "-s", "work", "cat");
+      }
+      return get(name);
+    });
+    try {
+      expect(JSON.stringify(await make())).not.toContain("outcome");
+      expect(asked).toBe(1);
+    } finally {
+      replaced.mockRestore();
+    }
+    expect([panes("work"), panes("first")]).toEqual([1, 2]);
+    registry.remove(workspaceName);
+    for (const session of ["work", "first"]) tmux("kill-session", "-t", `=${session}`);
+  });
 
   it.each([
     ["the action", async (name: string) => () => throughAction(name)],

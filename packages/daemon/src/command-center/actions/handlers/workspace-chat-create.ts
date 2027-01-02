@@ -6,7 +6,12 @@ import type { ActionExecutionContext } from "../registry.ts";
 /** Why the daemon could not make the chat; each maps to one wire code. */
 export class ChatPaneCreateError extends Error {
   constructor(
-    readonly code: "bad_request" | "harness_unavailable" | "pane_creation_failed",
+    readonly code:
+      | "bad_request"
+      | "harness_unavailable"
+      | "pane_creation_failed"
+      /** tmux does not answer; the message says what is known. */
+      | "workspace_unavailable",
     message: string,
   ) {
     super(message);

@@ -45,19 +45,32 @@ export class TmuxSessionUnknownError extends TmuxOutcomeUnknownError {
   }
 }
 
-/** Failures as `runTmuxBinary` gives them. One that isn't tmux's own answer stays as it is. */
+/** A failure as `runTmuxBinary` gives it. One that isn't tmux's own answer stays as it is. */
+export function sessionTmuxError(error: unknown): unknown {
+  // It carries what the client wrote so far, often nothing. That is no answer.
+  if (error instanceof TmuxReadStopped) return error;
+  const byTmux = typeof (error as { stderr?: unknown } | null)?.stderr === "string";
+  return byTmux ? classifyTmuxError(error) : error;
+}
+
+/** The runner with its failures told apart. */
 export function sessionTmuxRun(run: AsyncRunner, signal?: AbortSignal): SessionTmuxRun {
   return async (args) => {
     try {
       return await run(args, signal);
     } catch (error) {
-      if (error instanceof TmuxReadStopped) throw error;
-      if (signal?.aborted) throw new TmuxReadStopped("The daemon stops", { cause: error });
-      const byTmux = typeof (error as { stderr?: unknown } | null)?.stderr === "string";
-      throw byTmux ? classifyTmuxError(error) : error;
+      if (signal?.aborted && !(error instanceof TmuxReadStopped))
+        throw new TmuxReadStopped("The daemon stops", { cause: error });
+      throw sessionTmuxError(error);
     }
   };
 }
+
+/** tmux's own words about a command that it turned down. */
+export const saidByTmux = (error: unknown): string =>
+  error instanceof TmuxError
+    ? `${error.message}\n${String((error.cause as { stderr?: unknown } | undefined)?.stderr ?? "")}`
+    : "";
 
 /** Whether tmux gave no answer: the time ran out, or nobody took the question. */
 export const tmuxUnanswered = (error: unknown): boolean =>

@@ -63,9 +63,14 @@ export interface SessionRuntimeInteractionContext {
     readonly bindingId: string;
   } | null;
 }
+/**
+ * Throws, or rejects, when the caller may not do this any more. Only the pane
+ * reads and sends may give a promise: nothing else waits for it.
+ */
+export type AuthorizeBeforeEffect = () => void | Promise<void>;
 export interface SessionRuntimeAutomationAuthority extends SessionRuntimeInteractionContext {
   readonly origin: "cli" | "sdk" | "mcp";
-  readonly authorizeBeforeEffect: () => void;
+  readonly authorizeBeforeEffect: AuthorizeBeforeEffect;
 }
 
 export interface SessionRuntimeSubmissionAuthority {
@@ -74,7 +79,7 @@ export interface SessionRuntimeSubmissionAuthority {
   /** Trusted submitting surface, established outside caller-authored intent JSON. */
   readonly origin: AuthoredInteractionOrigin;
   readonly authenticatedSourceSemanticPaneId?: string | null;
-  readonly authorizeBeforeEffect?: () => void;
+  readonly authorizeBeforeEffect?: AuthorizeBeforeEffect;
 }
 
 export type SessionRuntimeReceiptInput = Omit<InteractionReceipt, "type" | "sequence">;
@@ -106,7 +111,7 @@ export interface SessionSemanticMutationExecutorOptions {
     }>,
     execution?: AuthoredExecutionContext,
     /** Revalidate immediately before dispatch after any asynchronous preparation. */
-    authorizeBeforeEffect?: () => void,
+    authorizeBeforeEffect?: AuthorizeBeforeEffect,
     /** Aborted when this daemon stops and does not wait for tmux any longer. */
     signal?: AbortSignal,
   ) => SessionRuntimeIntentResult | Promise<SessionRuntimeIntentResult>;
@@ -450,7 +455,7 @@ export class SessionSemanticMutationExecutor {
       readonly intent: ExecutableSessionRuntimeIntent;
       readonly fingerprint: string;
       readonly authenticatedSourceSemanticPaneId: string | null;
-      readonly authorizeBeforeEffect: (() => void) | undefined;
+      readonly authorizeBeforeEffect: AuthorizeBeforeEffect | undefined;
       readonly origin: AuthoredInteractionOrigin;
       readonly interactionContext: CapturedInteractionContext | null;
     },
@@ -736,13 +741,24 @@ export class SessionSemanticMutationExecutor {
     void retainedPromise.then(settle, settle);
   }
 
+  /** A stop does not wait for an answer before which nothing happens. */
+  #untilStop(asked: Promise<void>): Promise<void> {
+    const { signal } = this.#stopNow;
+    return new Promise((resolve, reject) => {
+      const stop = () => reject(stoppedBeforeStart());
+      if (signal.aborted) stop();
+      signal.addEventListener("abort", stop, { once: true });
+      void asked.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+    });
+  }
+
   async #run(
     session: SessionKey,
     operationId: string,
     intent: ExecutableSessionRuntimeIntent,
     authenticatedSourceSemanticPaneId: string | null,
     authoredReceiptAdmissionSequence: number,
-    authorizeBeforeEffect?: () => void,
+    authorizeBeforeEffect?: AuthorizeBeforeEffect,
     origin: AuthoredInteractionOrigin = "sdk",
     interactionContext: CapturedInteractionContext | null = null,
   ): Promise<SessionRuntimeIntentResult> {
@@ -838,8 +854,8 @@ export class SessionSemanticMutationExecutor {
     const renamesSession = intent.verb === "workspace.rename" && intent.scope === "session";
     try {
       // Admission can wait behind prior work. Revalidate the opaque principal
-      // at the last synchronous boundary before tmux receives any effect.
-      const revalidateBeforeEffect = () => {
+      // at the last boundary before tmux receives any effect.
+      const assertActive = () => {
         if (this.#disposed || !executionActive) {
           throw new SessionRuntimeIntentError(
             "rejected",
@@ -847,9 +863,15 @@ export class SessionSemanticMutationExecutor {
           );
         }
         if (interactionContext) this.#options.validateInteractionContext?.(interactionContext);
-        authorizeBeforeEffect?.();
       };
-      revalidateBeforeEffect();
+      const revalidateBeforeEffect = (): void | Promise<void> => {
+        assertActive();
+        const asked = authorizeBeforeEffect?.();
+        // All of this can have changed while tmux was asked.
+        if (asked instanceof Promise) return this.#untilStop(asked).then(assertActive);
+      };
+      const asked = revalidateBeforeEffect();
+      if (asked) await asked;
       if (renamesSession) this.#renaming.set(intent.workspaceName, session);
       result = await this.#options.execute(
         operationId,

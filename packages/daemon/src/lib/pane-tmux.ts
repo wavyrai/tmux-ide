@@ -57,7 +57,7 @@ export interface PaneCommand {
   /** Refuse this command once a newer ordered one ran on the pane, and the other way round. */
   readonly ordered: boolean;
   /** Runs again right before the command goes to tmux; it stops the command by throwing. */
-  readonly authorize?: () => void;
+  readonly authorize?: () => void | Promise<void>;
   readonly signal?: AbortSignal;
   readonly output?: Omit<WorkspaceTmuxAsyncRunOptions, "inventory" | "input">;
   /**
@@ -75,7 +75,7 @@ export interface SessionCommand {
   /** Only this session: a name can go to another one. */
   readonly sessionId?: string;
   readonly commands: readonly (readonly string[])[];
-  readonly authorize?: () => void;
+  readonly authorize?: () => void | Promise<void>;
   readonly signal?: AbortSignal;
 }
 
@@ -264,7 +264,8 @@ export function createPaneTmux(options: {
             ...command.commands,
           ];
     try {
-      command.authorize?.();
+      const asked = command.authorize?.();
+      if (asked) await asked;
     } catch (cause) {
       throw new PaneCommandRefused("not-authorized", { cause });
     }
@@ -312,7 +313,8 @@ export function createPaneTmux(options: {
     async runOnSession({ sessionName, sessionId, commands, authorize, signal }) {
       const session = options.session?.() ?? null;
       try {
-        authorize?.();
+        const asked = authorize?.();
+        if (asked) await asked;
       } catch (cause) {
         throw new PaneCommandRefused("not-authorized", { cause });
       }

@@ -1,4 +1,4 @@
-import { askTmuxAsync, type TmuxAnswer } from "@tmux-ide/tmux-bridge";
+import { askTmuxAsync, TmuxError, type TmuxAnswer } from "@tmux-ide/tmux-bridge";
 import { tmuxClientEnvironment } from "./tmux-client-execution.ts";
 import type { NativeTmuxServerIdentity } from "./tmux-server-generation-runner.ts";
 import { tmuxServerProcesses } from "./tmux-server-process.ts";
@@ -54,7 +54,7 @@ export function createSessionCreationServer(
   const fresh =
     options.fresh ?? ((given) => createPinnedWorkspaceTmuxAsyncRunner({ ...authority }, given));
   const { executablePath: executable, socketSelector: socket } = authority;
-  const ask =
+  const askSocket =
     options.ask ??
     (() =>
       askTmuxAsync(
@@ -67,6 +67,20 @@ export function createSessionCreationServer(
         undefined,
         { deletedSocket: "certain" },
       ));
+  /** Who has the socket can take seconds to find out. A daemon that stops does not wait for it. */
+  const ask = (): Promise<TmuxAnswer> => {
+    const { signal } = options;
+    if (!signal) return askSocket();
+    return new Promise((resolve, reject) => {
+      const error = new TmuxError("The daemon stops", "TMUX_UNAVAILABLE");
+      const stop = () => resolve({ answer: "unknown", error });
+      if (signal.aborted) return stop();
+      signal.addEventListener("abort", stop, { once: true });
+      void askSocket()
+        .then(resolve, reject)
+        .finally(() => signal.removeEventListener("abort", stop));
+    });
+  };
   /** What the socket has now. Only a certain "no server" lets the new session start one (#1241). */
   const onSocket = async (): Promise<Run> => {
     const now = await ask();

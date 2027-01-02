@@ -1,5 +1,5 @@
 import { testSessionKeys } from "../../../test-support/session-key.ts";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { testInteractionContext } from "../../../test-support/interaction-evidence.ts";
 import { SessionSemanticMutationExecutor } from "./semantic-mutation-executor.ts";
 
@@ -88,6 +88,55 @@ it.each(["valid", "revoked", "replaced"] as const)(
       resume.resolve();
       await executor.dispose();
     }
+  },
+);
+
+it.each(["valid", "revoked", "replaced", "stopped"] as const)(
+  "waits for an authorization that asks tmux, and then looks again: %s",
+  async (scenario) => {
+    const intent = {
+      verb: "workspace.pane.read" as const,
+      workspaceName: "alpha",
+      semanticPaneId: "pane.alpha",
+      origin: "sdk" as const,
+    };
+    let contextCurrent = true;
+    const executed = vi.fn();
+    const asked = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<void>();
+    const executor = new SessionSemanticMutationExecutor({
+      captureInteractionContext: () => testInteractionContext(intent),
+      validateInteractionContext: () => {
+        if (!contextCurrent) throw new Error("captured context replaced");
+      },
+      ...testSessionKeys,
+      resolveSession: () => "session-alpha",
+      execute: async () => {
+        executed();
+        throw new Error("the end of this test");
+      },
+      publishReceipt: (receipt) => ({ ...receipt, type: "interaction.receipt", sequence: 1 }),
+    });
+    const outcome = executor
+      .submit(operationId, intent, {
+        origin: "sdk",
+        authorizeBeforeEffect: () => {
+          asked.resolve();
+          return answer.promise;
+        },
+      })
+      .catch((error: unknown) => error);
+    await asked.promise;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(executed).not.toHaveBeenCalled();
+    if (scenario === "replaced") contextCurrent = false;
+    // The stop itself ends the wait: nobody answers here.
+    if (scenario === "stopped") await executor.dispose();
+    else if (scenario === "revoked") answer.reject(new Error("revoked"));
+    else answer.resolve();
+    expect(await outcome).toMatchObject({ outcome: "rejected" });
+    expect(executed).toHaveBeenCalledTimes(scenario === "valid" ? 1 : 0);
+    await executor.dispose();
   },
 );
 

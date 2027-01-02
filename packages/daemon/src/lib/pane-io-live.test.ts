@@ -167,6 +167,25 @@ describe.skipIf(!executable).sequential("sends and reads, live tmux", () => {
     expect(loop.stop()).toBeLessThan(LOOP_LIMIT_MS);
   });
 
+  it("keeps a read to itself when tmux says afterwards that its reader has no right", async () => {
+    const r = await rig();
+    let looks = 0;
+    const intent = {
+      ...{ verb: "workspace.pane.read", workspaceName: "work" },
+      ...{ semanticPaneId: "pane.a", origin: "sdk" },
+    } as const;
+    const answer = r.executor.submit(randomUUID(), intent, {
+      origin: "sdk",
+      // At first, right before the capture, and once the text is there.
+      authorizeBeforeEffect: async () => {
+        await pause(1);
+        if ((looks += 1) === 3) throw new Error("revoked");
+      },
+    });
+    await expect(answer).rejects.toMatchObject({ outcome: "rejected" });
+    expect(looks).toBe(3);
+  });
+
   it("calls a send to a frozen tmux unknown, and does not send it twice", async () => {
     const r = await rig(1_500);
     // Freeze it between the listing and the send itself.

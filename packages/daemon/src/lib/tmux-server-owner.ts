@@ -75,7 +75,6 @@ import {
 } from "./workspace-pane-creation.ts";
 import { WorkspaceRegistry } from "./workspace-registry.ts";
 import {
-  createServerGenerationFencedTmuxRunner,
   createServerGenerationFencedTmuxAsyncRunner,
   type NativeTmuxServerIdentity,
 } from "./tmux-server-generation-runner.ts";
@@ -276,10 +275,6 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
   requireSupportedTmuxVersion(
     await generationRunAsync(["display-message", "-p", "#{version}"], options.signal),
   );
-  /** For the chats and the pane credentials, until they don't block any more (#1238). */
-  const generationRun = sessionMutationFence.wrap(
-    createServerGenerationFencedTmuxRunner(authority, nativeServerIdentity),
-  );
   const fencedRunAsync = sessionMutationFence.wrapAsync(generationRunAsync);
   const orphanWatch = createOrphanedControlClientWatch({
     selector: authority.socketSelector,
@@ -354,11 +349,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     if (disposed) throw new Error("Tmux server owner is retired");
   };
   const sourceCredentials = new PaneSourceCredentialAuthority({
-    run: (args) => {
-      assertOpen();
-      return generationRun(args);
-    },
-    runAsync: async (args, signal, runOptions) => {
+    run: async (args, signal, runOptions) => {
       assertOpen();
       const output = await generationRunAsync(
         args,
@@ -594,11 +585,14 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     semanticPaneCatalog: terminalInventoryRuntime.semanticPaneCatalog,
   });
   const backend = createSessionRuntimeMultiplexerBackend({
-    resolvePaneSourceCredential: (credential, session, claimed) =>
-      sourceCredentials.resolve(credential, session, claimed),
-    resolvePaneSourceBinding: (credential, session, claimed) => {
-      const grant = sourceCredentials.resolveBinding(credential, session, claimed);
-      return grant ? interactionEvidence.captureSourceBinding(grant) : null;
+    resolvePaneSource: async (credential, session, claimed) => {
+      const grant = await sourceCredentials.resolveBinding(credential, session, claimed);
+      return (
+        grant && {
+          semanticPaneId: grant.semanticPaneId,
+          binding: interactionEvidence.captureSourceBinding(grant),
+        }
+      );
     },
     registry: sessionRuntimeRegistry,
     resolveSession: (name) => workspaceRegistry.get(name)?.sessionName ?? null,
@@ -687,7 +681,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     for (const workspace of workspaceRegistry.list()) {
       if (startupSignal.aborted) break;
       try {
-        await sourceCredentials.reconcileSessionAsync(workspace.sessionName, startupSignal);
+        await sourceCredentials.reconcileSession(workspace.sessionName, startupSignal);
       } catch {
         // A failed grant is unavailable; request-time reconciliation can retry.
       }
@@ -822,7 +816,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     workspaceRegistry,
     nativeServerIdentity,
     /** This server process and the runners fenced to it, for the daemon's chat panes. */
-    tmux: { identity: nativeServerIdentity, run: generationRun, runAsync: generationRunAsync },
+    tmux: { identity: nativeServerIdentity, runAsync: generationRunAsync },
     interactionReceipts,
     get interactionObservation(): InteractionObservationStatusStore | null {
       return disposed ? null : interactionObservation;
@@ -830,16 +824,20 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     get interactionEvidence(): InteractionEvidenceAuthority | null {
       return disposed ? null : interactionEvidence;
     },
-    resolveInteractionSource: (
+    resolveInteractionSource: async (
       credential: string,
       workspaceName: string,
       claimedSemanticPaneId: string,
-    ): ReturnType<InteractionEvidenceAuthority["captureSourceBinding"]> => {
+    ): Promise<ReturnType<InteractionEvidenceAuthority["captureSourceBinding"]>> => {
       if (disposed) return null;
       const session = workspaceRegistry.get(workspaceName)?.sessionName;
       if (!session) return null;
-      const grant = sourceCredentials.resolveBinding(credential, session, claimedSemanticPaneId);
-      return grant ? interactionEvidence.captureSourceBinding(grant) : null;
+      const grant = await sourceCredentials.resolveBinding(
+        credential,
+        session,
+        claimedSemanticPaneId,
+      );
+      return grant && !disposed ? interactionEvidence.captureSourceBinding(grant) : null;
     },
     multiplexerBackend,
     sessionRuntimeRegistry,

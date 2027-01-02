@@ -9,13 +9,13 @@ import { tmuxWord } from "./tmux-word.ts";
 
 /** The operation that made the pane. It stays. */
 export const CREATION_OPTION = "@tmux_ide_creation_id";
-/** What was asked for, as long as the pane isn't finished. */
+/** What was asked for and when, as long as the pane isn't finished. */
 export const UNFINISHED_OPTION = "@tmux_ide_unfinished";
 export const SEMANTIC_PANE_OPTION = "@tmux_ide_pane_id";
 
 export interface PaneMarks {
   readonly creationId: string;
-  readonly asked: string;
+  readonly unfinished: string;
   readonly semanticPaneId: string;
 }
 
@@ -23,11 +23,28 @@ export interface PaneMarks {
 export const askedFor = (request: unknown): string =>
   createHash("sha256").update(JSON.stringify(request), "utf8").digest("hex").slice(0, 32);
 
+/** How long another request for the same agent gets one that nobody knows of. */
+const JUST_NOW_MS = 2 * 60_000;
+
+/** The value of the mark that a pane isn't finished. */
+export const unfinishedMark = (asked: string): string => `${asked}.${Date.now()}`;
+
+/**
+ * Whether a pane with this mark was made for the same, a moment ago. Later a
+ * person can be at work in it. Without a time, or with one to come, nobody
+ * knows how old it is.
+ */
+export function madeJustNow(mark: string, asked: string): boolean {
+  const [what, at = ""] = mark.split(".");
+  const age = /^\d+$/u.test(at) ? Date.now() - Number(at) : -1;
+  return what === asked && age >= 0 && age <= JUST_NOW_MS;
+}
+
 /** Commands that mark the pane `target`, or without one the pane that tmux just went to. */
 export const markCommands = (marks: PaneMarks, target?: string): string[][] =>
   [
     [CREATION_OPTION, marks.creationId],
-    [UNFINISHED_OPTION, marks.asked],
+    [UNFINISHED_OPTION, marks.unfinished],
     [SEMANTIC_PANE_OPTION, marks.semanticPaneId],
   ].map((mark) => ["set-option", "-p", ...(target ? ["-t", target] : []), ...mark]);
 

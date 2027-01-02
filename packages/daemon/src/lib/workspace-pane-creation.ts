@@ -34,6 +34,8 @@ import { resolveRuntimeNamespace, resolveTmuxServerIntent } from "./runtime-name
 import { prepareTmuxTruecolorEnvironmentAsync } from "./tmux-terminal-color.ts";
 import {
   askedFor,
+  madeJustNow,
+  unfinishedMark,
   CREATION_OPTION,
   markedSplit,
   markWindow,
@@ -43,6 +45,7 @@ import {
   type PanePlace,
 } from "./pane-request-marks.ts";
 import {
+  saidByTmux,
   sessionTmuxRun,
   TmuxNotAnsweringError,
   TmuxOutcomeUnknownError,
@@ -80,6 +83,10 @@ export type WorkspacePaneCreationErrorCode =
   | "pane_cleanup_unproven"
   | "pane_resource_changed";
 
+const NO_ROOM = "no_room";
+/** tmux's own refusal of a split, before it makes anything. */
+const noRoom = (error: unknown): boolean => /no space for (?:a )?new pane/u.test(saidByTmux(error));
+
 const ERROR_MESSAGES: Readonly<Record<WorkspacePaneCreationErrorCode, string>> = {
   daemon_instance_mismatch: "The daemon generation changed before the pane was created.",
   workspace_not_found: "The requested workspace is not registered.",
@@ -106,7 +113,11 @@ export class WorkspacePaneCreationError extends Error {
     cause?: unknown,
   ) {
     super(
-      cause instanceof TmuxNotAnsweringError ? cause.message : ERROR_MESSAGES[code],
+      cause instanceof TmuxNotAnsweringError
+        ? cause.message
+        : context.reason === NO_ROOM
+          ? "There is no room for another pane there. Nothing was made."
+          : ERROR_MESSAGES[code],
       cause === undefined ? undefined : { cause },
     );
     this.name = "WorkspacePaneCreationError";
@@ -129,7 +140,7 @@ interface RuntimePaneIdentity {
   readonly scope: "window" | "pane";
   readonly provisionalWindowName: string | null;
   readonly ownershipProof: "create-output" | "creation-marker";
-  /** What was asked for, while the pane still waits for its other marks. */
+  /** What was asked for and when, while the pane still waits for its other marks. */
   readonly unfinished?: string;
 }
 
@@ -713,7 +724,7 @@ export class WorkspacePaneCreationAuthority {
   readonly #io: WorkspacePaneCreationIo;
   readonly #operations = new Map<string, OperationRecord>();
   readonly #replayableFailures = new Map<string, FailedOperation>();
-  /** The panes that nobody knows of whether they were made: what was asked for, and by which operation. */
+  /** The panes that nobody knows of whether they were made: by which operation, and its mark. */
   readonly #unknownPanes = new Map<string, string>();
   readonly #maxLiveOrUnsafeOperations: number;
   readonly #maxPendingOperations: number;
@@ -827,6 +838,7 @@ export class WorkspacePaneCreationAuthority {
     }
 
     const asked = askedFor(request.intent);
+    const mark = unfinishedMark(asked);
     let runtime: RuntimePaneIdentity | null = null;
     let created = false;
     try {
@@ -855,6 +867,9 @@ export class WorkspacePaneCreationAuthority {
         request.operationId,
         asked,
         runtimeScope,
+        // An agent isn't started twice. A second empty terminal does no harm,
+        // but the first one can be somebody's by now.
+        request.intent.kind === "agent" ? "same" : "own",
       );
       // The operation that made the pane also gave it its name.
       const described = (operationId: string) => {
@@ -889,8 +904,7 @@ export class WorkspacePaneCreationAuthority {
       }
       if (recoveredSuccess) {
         // Only a request that was answered before is a replay: nobody hears of that again.
-        const answered = this.#unknownPanes.get(asked) !== recoveredSuccess.creationId;
-        this.#unknownPanes.delete(asked);
+        const answered = !this.#unknownPanes.delete(recoveredSuccess.creationId);
         const result = WorkspacePaneCreateMutationResultSchemaZ.parse({
           operationId: request.operationId,
           daemonInstanceId: this.#daemonInstanceId,
@@ -971,7 +985,7 @@ export class WorkspacePaneCreationAuthority {
         // the daemon cannot turn a retry into a second pane.
         const marks = {
           creationId: request.operationId,
-          asked,
+          unfinished: mark,
           semanticPaneId: resource.semanticPaneId,
         };
         const create = (): Promise<string> => {
@@ -1005,6 +1019,16 @@ export class WorkspacePaneCreationAuthority {
           );
           if (!runtime) {
             if (this.#io.creationFailureCannotHaveMutated(error)) throw error;
+            if (noRoom(error))
+              throw new WorkspacePaneCreationError(
+                "pane_creation_failed",
+                {
+                  operationId: request.operationId,
+                  workspaceName: workspace.name,
+                  reason: NO_ROOM,
+                },
+                error,
+              );
             throw new WorkspacePaneCreationError(
               "pane_cleanup_unproven",
               { operationId: request.operationId, workspaceName: workspace.name },
@@ -1038,7 +1062,7 @@ export class WorkspacePaneCreationAuthority {
 
       const options: ReadonlyArray<readonly [string, string]> = [
         [CREATION_OPTION, runtime.creationId],
-        [UNFINISHED_OPTION, asked],
+        [UNFINISHED_OPTION, runtime.unfinished ?? mark],
         [SEMANTIC_PANE_OPTION, resource.semanticPaneId],
         ["@ide_type", resource.kind === "agent" ? "agent" : "shell"],
         ["@ide_role", resource.role ?? "shell"],
@@ -1076,7 +1100,7 @@ export class WorkspacePaneCreationAuthority {
       }
       await this.#io.runTmux(["set-option", "-p", "-u", "-t", runtime.paneId, UNFINISHED_OPTION]);
       this.#assertActive(request.operationId);
-      this.#unknownPanes.delete(asked);
+      this.#unknownPanes.delete(runtime.creationId);
 
       const result = WorkspacePaneCreateMutationResultSchemaZ.parse({
         operationId: request.operationId,
@@ -1096,7 +1120,7 @@ export class WorkspacePaneCreationAuthority {
       if (tmuxUnanswered(error)) {
         if (!runtime) throw this.#unanswered(error, request);
         // It stays: the next request for the same pane finds it and finishes it.
-        this.#paneUnknown(asked, runtime.creationId);
+        this.#paneUnknown(runtime.creationId, runtime.unfinished ?? mark);
         const unknown = new TmuxOutcomeUnknownError(error, "the new pane was made");
         throw this.#unanswered(unknown, request);
       }
@@ -1145,9 +1169,9 @@ export class WorkspacePaneCreationAuthority {
     );
   }
 
-  #paneUnknown(asked: string, creationId: string): void {
-    this.#unknownPanes.delete(asked);
-    this.#unknownPanes.set(asked, creationId);
+  #paneUnknown(creationId: string, mark: string): void {
+    this.#unknownPanes.delete(creationId);
+    this.#unknownPanes.set(creationId, mark);
     for (const oldest of this.#unknownPanes.keys()) {
       if (this.#unknownPanes.size <= MAX_LIVE_OR_UNSAFE_OPERATIONS) break;
       this.#unknownPanes.delete(oldest);
@@ -1301,16 +1325,16 @@ export class WorkspacePaneCreationAuthority {
   }
 
   /**
-   * The pane that this operation made. Else, unless only its own one counts,
-   * one that another operation made for the same intent and didn't finish, or
-   * never heard of again.
+   * The pane that this operation made. With "same" also one that another
+   * operation just made for the same intent and didn't finish, or never heard
+   * of again.
    */
   async #markedRuntime(
     sessionName: string,
     operationId: string,
     asked: string,
     scope: RuntimePaneIdentity["scope"],
-    which: "any" | "own" = "any",
+    which: "same" | "own",
   ): Promise<RuntimePaneIdentity | null> {
     const output = await this.#io.runTmux([
       "list-panes",
@@ -1320,7 +1344,6 @@ export class WorkspacePaneCreationAuthority {
       "-F",
       `#{pane_id}\t#{window_id}\t#{${CREATION_OPTION}}\t#{${UNFINISHED_OPTION}}\t#{pane_dead}`,
     ]);
-    const unknown = this.#unknownPanes.get(asked);
     const own: RuntimePaneIdentity[] = [];
     const same: RuntimePaneIdentity[] = [];
     for (const line of output.split("\n").filter(Boolean)) {
@@ -1334,8 +1357,8 @@ export class WorkspacePaneCreationAuthority {
       }
       if (!creationId) continue;
       const byRequest = creationId === operationId;
-      const counts = which === "any" && dead !== "1";
-      if (!byRequest && (!counts || (creationId !== unknown && unfinished !== asked))) continue;
+      const mark = unfinished || (this.#unknownPanes.get(creationId) ?? "");
+      if (!byRequest && (which === "own" || dead === "1" || !madeJustNow(mark, asked))) continue;
       (byRequest ? own : same).push({
         paneId: paneId!,
         windowId: windowId!,

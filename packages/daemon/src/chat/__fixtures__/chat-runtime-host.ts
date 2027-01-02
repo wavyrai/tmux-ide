@@ -3,8 +3,9 @@
 // JSON line, and then serves until it is killed. The test SIGKILLs it in the
 // middle of a turn, the way a daemon crash or a forced restart ends one.
 // Config is JSON in CHAT_HOST_CONFIG.
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import process from "node:process";
+import { promisify } from "node:util";
 import type { ChatPaneTarget } from "../chat-panes.js";
 import { ChatRuntime } from "../chat-runtime.js";
 import { ChatService } from "../chat-service.js";
@@ -21,6 +22,7 @@ interface HostConfig {
   readonly cwd: string;
 }
 
+const execFileAsync = promisify(execFile);
 const config = JSON.parse(process.env.CHAT_HOST_CONFIG ?? "") as HostConfig;
 const runtime = await ChatRuntime.start({
   service: new ChatService({
@@ -37,8 +39,7 @@ const runtime = await ChatRuntime.start({
     ],
   }),
   socketPath: config.socketPath,
-  run: (args) =>
-    execFileSync("tmux", ["-S", config.tmuxSocket, ...args], { encoding: "utf8", timeout: 5000 }),
+  run: async (args) => (await execFileAsync("tmux", ["-S", config.tmuxSocket, ...args])).stdout,
   cli: config.cli,
   paneEnv: config.paneEnv,
   watchIntervalMs: 100,
