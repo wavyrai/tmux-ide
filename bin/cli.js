@@ -27336,6 +27336,11 @@ var init_tmux_terminal_color = __esm({
 
 // packages/daemon/src/lib/pane-request-marks.ts
 import { createHash as createHash12 } from "node:crypto";
+function madeJustNow(mark2, asked) {
+  const [what, at2 = ""] = mark2.split(".");
+  const age = /^\d+$/u.test(at2) ? Date.now() - Number(at2) : -1;
+  return what === asked && age >= 0 && age <= JUST_NOW_MS;
+}
 function markWindow(session, name, marks) {
   const target2 = `${session}=${name}`;
   const named = `#{==:#{window_name},${name}}`;
@@ -27356,7 +27361,7 @@ function markedSplit(split, sourcePaneId, { windowId, index }, marks) {
     `display-message -p ${PANE_MOVED}`
   ];
 }
-var CREATION_OPTION, UNFINISHED_OPTION, SEMANTIC_PANE_OPTION, askedFor, markCommands, text2, markCurrent, PANE_MOVED;
+var CREATION_OPTION, UNFINISHED_OPTION, SEMANTIC_PANE_OPTION, askedFor, JUST_NOW_MS, unfinishedMark, markCommands, text2, markCurrent, PANE_MOVED;
 var init_pane_request_marks = __esm({
   "packages/daemon/src/lib/pane-request-marks.ts"() {
     "use strict";
@@ -27365,9 +27370,11 @@ var init_pane_request_marks = __esm({
     UNFINISHED_OPTION = "@tmux_ide_unfinished";
     SEMANTIC_PANE_OPTION = "@tmux_ide_pane_id";
     askedFor = (request3) => createHash12("sha256").update(JSON.stringify(request3), "utf8").digest("hex").slice(0, 32);
+    JUST_NOW_MS = 2 * 6e4;
+    unfinishedMark = (asked) => `${asked}.${Date.now()}`;
     markCommands = (marks, target2) => [
       [CREATION_OPTION, marks.creationId],
-      [UNFINISHED_OPTION, marks.asked],
+      [UNFINISHED_OPTION, marks.unfinished],
       [SEMANTIC_PANE_OPTION, marks.semanticPaneId]
     ].map((mark2) => ["set-option", "-p", ...target2 ? ["-t", target2] : [], ...mark2]);
     text2 = (commands3) => commands3.map((command4) => command4.map(tmuxWord).join(" ")).join(" ; ");
@@ -27393,7 +27400,7 @@ function sessionTmuxRun(run2, signal) {
     }
   };
 }
-var NO_REASON, TmuxNotAnsweringError, TmuxOutcomeUnknownError, TmuxSessionUnknownError, tmuxUnanswered;
+var NO_REASON, TmuxNotAnsweringError, TmuxOutcomeUnknownError, TmuxSessionUnknownError, saidByTmux, tmuxUnanswered;
 var init_tmux_unanswered = __esm({
   "packages/daemon/src/lib/tmux-unanswered.ts"() {
     "use strict";
@@ -27428,6 +27435,8 @@ var init_tmux_unanswered = __esm({
         this.name = "TmuxSessionUnknownError";
       }
     };
+    saidByTmux = (error) => error instanceof TmuxError ? `${error.message}
+${String(error.cause?.stderr ?? "")}` : "";
     tmuxUnanswered = (error) => error instanceof TmuxReadStopped || error instanceof TmuxNotAnsweringError || error instanceof TmuxError && error.code === "TMUX_UNAVAILABLE";
   }
 });
@@ -27842,10 +27851,7 @@ var init_workspace_pane_creation2 = __esm({
     HARNESS_OPTION = "@tmux_ide_harness";
     MISSION_OPTION = "@tmux_ide_mission";
     NO_ROOM = "no_room";
-    noRoom = (error) => error instanceof TmuxError && /no space for (?:a )?new pane/u.test(
-      `${error.message}
-${String(error.cause?.stderr ?? "")}`
-    );
+    noRoom = (error) => /no space for (?:a )?new pane/u.test(saidByTmux(error));
     ERROR_MESSAGES = {
       daemon_instance_mismatch: "The daemon generation changed before the pane was created.",
       workspace_not_found: "The requested workspace is not registered.",
@@ -27888,7 +27894,7 @@ ${String(error.cause?.stderr ?? "")}`
       #io;
       #operations = /* @__PURE__ */ new Map();
       #replayableFailures = /* @__PURE__ */ new Map();
-      /** The panes that nobody knows of whether they were made: what was asked for, and by which operation. */
+      /** The panes that nobody knows of whether they were made: by which operation, and its mark. */
       #unknownPanes = /* @__PURE__ */ new Map();
       #maxLiveOrUnsafeOperations;
       #maxPendingOperations;
@@ -27983,6 +27989,7 @@ ${String(error.cause?.stderr ?? "")}`
           );
         }
         const asked = askedFor(request3.intent);
+        const mark2 = unfinishedMark(asked);
         let runtime = null;
         let created = false;
         try {
@@ -28004,7 +28011,10 @@ ${String(error.cause?.stderr ?? "")}`
             workspace.sessionName,
             request3.operationId,
             asked,
-            runtimeScope
+            runtimeScope,
+            // An agent isn't started twice. A second empty terminal does no harm,
+            // but the first one can be somebody's by now.
+            request3.intent.kind === "agent" ? "same" : "own"
           );
           const described = (operationId) => {
             const maker = { ...request3, operationId };
@@ -28036,8 +28046,7 @@ ${String(error.cause?.stderr ?? "")}`
             );
           }
           if (recoveredSuccess) {
-            const answered = this.#unknownPanes.get(asked) !== recoveredSuccess.creationId;
-            this.#unknownPanes.delete(asked);
+            const answered = !this.#unknownPanes.delete(recoveredSuccess.creationId);
             const result3 = WorkspacePaneCreateMutationResultSchemaZ.parse({
               operationId: request3.operationId,
               daemonInstanceId: this.#daemonInstanceId,
@@ -28101,7 +28110,7 @@ ${String(error.cause?.stderr ?? "")}`
             if (harness) createArgs.push(harness.command.map(shellEscape).join(" "));
             const marks = {
               creationId: request3.operationId,
-              asked,
+              unfinished: mark2,
               semanticPaneId: resource3.semanticPaneId
             };
             const create = () => {
@@ -28173,7 +28182,7 @@ ${String(error.cause?.stderr ?? "")}`
           this.#assertActive(request3.operationId);
           const options = [
             [CREATION_OPTION, runtime.creationId],
-            [UNFINISHED_OPTION, asked],
+            [UNFINISHED_OPTION, runtime.unfinished ?? mark2],
             [SEMANTIC_PANE_OPTION, resource3.semanticPaneId],
             ["@ide_type", resource3.kind === "agent" ? "agent" : "shell"],
             ["@ide_role", resource3.role ?? "shell"],
@@ -28211,7 +28220,7 @@ ${String(error.cause?.stderr ?? "")}`
           }
           await this.#io.runTmux(["set-option", "-p", "-u", "-t", runtime.paneId, UNFINISHED_OPTION]);
           this.#assertActive(request3.operationId);
-          this.#unknownPanes.delete(asked);
+          this.#unknownPanes.delete(runtime.creationId);
           const result2 = WorkspacePaneCreateMutationResultSchemaZ.parse({
             operationId: request3.operationId,
             daemonInstanceId: this.#daemonInstanceId,
@@ -28228,7 +28237,7 @@ ${String(error.cause?.stderr ?? "")}`
         } catch (error) {
           if (tmuxUnanswered(error)) {
             if (!runtime) throw this.#unanswered(error, request3);
-            this.#paneUnknown(asked, runtime.creationId);
+            this.#paneUnknown(runtime.creationId, runtime.unfinished ?? mark2);
             const unknown = new TmuxOutcomeUnknownError(error, "the new pane was made");
             throw this.#unanswered(unknown, request3);
           }
@@ -28268,9 +28277,9 @@ ${String(error.cause?.stderr ?? "")}`
           error instanceof TmuxNotAnsweringError ? error : new TmuxNotAnsweringError(error)
         );
       }
-      #paneUnknown(asked, creationId) {
-        this.#unknownPanes.delete(asked);
-        this.#unknownPanes.set(asked, creationId);
+      #paneUnknown(creationId, mark2) {
+        this.#unknownPanes.delete(creationId);
+        this.#unknownPanes.set(creationId, mark2);
         for (const oldest of this.#unknownPanes.keys()) {
           if (this.#unknownPanes.size <= MAX_LIVE_OR_UNSAFE_OPERATIONS) break;
           this.#unknownPanes.delete(oldest);
@@ -28395,11 +28404,11 @@ ${String(error.cause?.stderr ?? "")}`
         }
       }
       /**
-       * The pane that this operation made. Else, unless only its own one counts,
-       * one that another operation made for the same intent and didn't finish, or
-       * never heard of again.
+       * The pane that this operation made. With "same" also one that another
+       * operation just made for the same intent and didn't finish, or never heard
+       * of again.
        */
-      async #markedRuntime(sessionName, operationId, asked, scope2, which = "any") {
+      async #markedRuntime(sessionName, operationId, asked, scope2, which) {
         const output = await this.#io.runTmux([
           "list-panes",
           "-s",
@@ -28408,7 +28417,6 @@ ${String(error.cause?.stderr ?? "")}`
           "-F",
           `#{pane_id}	#{window_id}	#{${CREATION_OPTION}}	#{${UNFINISHED_OPTION}}	#{pane_dead}`
         ]);
-        const unknown = this.#unknownPanes.get(asked);
         const own2 = [];
         const same8 = [];
         for (const line of output.split("\n").filter(Boolean)) {
@@ -28418,8 +28426,8 @@ ${String(error.cause?.stderr ?? "")}`
           }
           if (!creationId) continue;
           const byRequest = creationId === operationId;
-          const counts = which === "any" && dead2 !== "1";
-          if (!byRequest && (!counts || creationId !== unknown && unfinished !== asked)) continue;
+          const mark2 = unfinished || (this.#unknownPanes.get(creationId) ?? "");
+          if (!byRequest && (which === "own" || dead2 === "1" || !madeJustNow(mark2, asked))) continue;
           (byRequest ? own2 : same8).push({
             paneId,
             windowId,
@@ -46644,7 +46652,7 @@ var init_fleet_lifecycle_authority = __esm({
       #ensureChromeUpdater;
       #readFleet;
       #operations = /* @__PURE__ */ new Map();
-      /** The agents that nobody knows of whether they were made: what was asked for, and by which operation. */
+      /** The agents that nobody knows of whether they were made: by which operation, and its mark. */
       #unknownAgents = /* @__PURE__ */ new Map();
       #tail = Promise.resolve();
       constructor(options) {
@@ -46968,7 +46976,7 @@ var init_fleet_lifecycle_authority = __esm({
         let paneFacts;
         let workspaceName;
         try {
-          if (!pane.finished) await this.#finishAgent(run2, pane, asked, input);
+          if (pane.unfinished) await this.#finishAgent(run2, pane, input);
           after = await this.#requireFleet();
           const semanticPaneId3 = agentPaneId(pane.creationId);
           for (const session of after) {
@@ -46991,14 +46999,13 @@ var init_fleet_lifecycle_authority = __esm({
         } catch (error) {
           const unavailable = error instanceof FleetLifecycleAuthorityError && error.code === "fleet_unavailable";
           if (tmuxUnanswered(error) || unavailable) {
-            this.#agentUnknown(asked, pane.creationId);
+            this.#agentUnknown(pane);
             throw new TmuxOutcomeUnknownError(error, "the agent was started");
           }
           if (!found) await run2(["kill-pane", "-t", pane.paneId]).catch(() => void 0);
           throw error;
         }
-        const answered = found?.finished && this.#unknownAgents.get(asked) !== pane.creationId;
-        this.#unknownAgents.delete(asked);
+        const answered = !this.#unknownAgents.delete(pane.creationId) && found?.unfinished === "";
         const result2 = {
           operationId,
           daemonInstanceId: this.#daemonInstanceId,
@@ -47017,12 +47024,12 @@ var init_fleet_lifecycle_authority = __esm({
        * person made something else of.
        */
       async #findAgent(run2, operationId, asked, harness) {
-        const unknown = this.#unknownAgents.get(asked);
-        const made = [operationId, ...unknown ? [unknown] : []];
+        const unknown = [...this.#unknownAgents].filter(([, mark2]) => madeJustNow(mark2, asked));
+        const made = [operationId, ...unknown.map(([id2]) => id2)];
         const wanted = [
           ...made.map((id2) => `#{==:#{${CREATION_OPTION}},${id2}}`),
-          `#{==:#{${UNFINISHED_OPTION}},${asked}}`,
-          `#{m:*/${asked},#{${AGENT_FOR}}}`
+          `#{m:${asked}.*,#{${UNFINISHED_OPTION}}}`,
+          `#{m:*/${asked}.*,#{${AGENT_FOR}}}`
         ].reduceRight((rest, condition) => `#{||:${condition},${rest}}`);
         const listing = await run2([
           "-u",
@@ -47054,8 +47061,7 @@ var init_fleet_lifecycle_authority = __esm({
               [creationId = "", madeFor = ""] = session.split("/");
           }
           const byRequest = creationId === operationId;
-          if (!byRequest && creationId !== unknown && madeFor !== asked) continue;
-          if (!creationId) continue;
+          if (!creationId || !made.includes(creationId) && !madeJustNow(madeFor, asked)) continue;
           const changed = semanticId && semanticId !== agentPaneId(creationId) || hint && hint !== harness;
           if (byRequest && changed)
             throw new FleetLifecycleAuthorityError(
@@ -47063,7 +47069,7 @@ var init_fleet_lifecycle_authority = __esm({
               "The agent of this request was changed since it was made."
             );
           if (changed || dead2 === "1" && !byRequest) continue;
-          const pane = { sessionId, paneId, creationId, finished: !madeFor };
+          const pane = { sessionId, paneId, creationId, unfinished: madeFor };
           if (byRequest) return pane;
           same8 ??= pane;
         }
@@ -47072,6 +47078,7 @@ var init_fleet_lifecycle_authority = __esm({
       async #startAgent(run2, operationId, asked, input, before) {
         const made = ["-P", "-F", "#{session_id}	#{pane_id}"];
         const command4 = truecolorShellCommand(input.command);
+        const unfinished = unfinishedMark(asked);
         let output;
         let begun = false;
         const start2 = (args) => {
@@ -47083,17 +47090,14 @@ var init_fleet_lifecycle_authority = __esm({
             const cwd = await this.#canonicalDir(input.target.cwd);
             const { sessionName } = this.#sessionIdentity(input.target.displayName, cwd);
             if (this.#registry.list().some((workspace) => workspace.sessionName === sessionName))
-              throw new FleetLifecycleAuthorityError(
-                "workspace_conflict",
-                "The requested session already exists."
-              );
+              throw this.#sessionExists();
             output = await start2([
               "new-session",
               "-d",
               ...made,
               ...TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
               "-e",
-              `${AGENT_FOR}=${operationId}/${asked}`,
+              `${AGENT_FOR}=${operationId}/${unfinished}`,
               "-s",
               sessionName,
               "-c",
@@ -47132,12 +47136,13 @@ var init_fleet_lifecycle_authority = __esm({
               "-c",
               cwd,
               command4,
-              ...markCurrent({ creationId: operationId, asked, semanticPaneId: semanticPaneId3 })
+              ...markCurrent({ creationId: operationId, unfinished, semanticPaneId: semanticPaneId3 })
             ]);
           }
         } catch (error) {
           if (begun && error instanceof TmuxReadStopped)
             throw new TmuxOutcomeUnknownError(error, "the agent was started");
+          if (begun && /duplicate session/u.test(saidByTmux(error))) throw this.#sessionExists();
           throw tmuxUnanswered(error) ? this.#notAnswering(error) : error;
         }
         const [sessionId = "", paneId = ""] = output.trim().split("	");
@@ -47146,13 +47151,13 @@ var init_fleet_lifecycle_authority = __esm({
             "spawn_failed",
             "tmux did not return a pane identity."
           );
-        return { sessionId, paneId, creationId: operationId, finished: false };
+        return { sessionId, paneId, creationId: operationId, unfinished };
       }
       /** Each of these commands can run twice. The mark that it isn't finished goes last. */
-      async #finishAgent(run2, { sessionId, paneId, creationId }, asked, input) {
+      async #finishAgent(run2, { sessionId, paneId, creationId, unfinished }, input) {
         const session = exactId(sessionId);
         const pane = ["set-option", "-p", "-t", paneId];
-        const marks = { creationId, asked, semanticPaneId: agentPaneId(creationId) };
+        const marks = { creationId, unfinished, semanticPaneId: agentPaneId(creationId) };
         const fresh = input.target.kind === "new-session";
         const marked = [
           ...markCommands(marks, paneId),
@@ -47177,13 +47182,20 @@ var init_fleet_lifecycle_authority = __esm({
         ])
           await run2(command4);
       }
-      #agentUnknown(asked, creationId) {
-        this.#unknownAgents.delete(asked);
-        this.#unknownAgents.set(asked, creationId);
+      #agentUnknown({ creationId, unfinished }) {
+        const mark2 = unfinished || (this.#unknownAgents.get(creationId) ?? "");
+        this.#unknownAgents.delete(creationId);
+        this.#unknownAgents.set(creationId, mark2);
         for (const oldest of this.#unknownAgents.keys()) {
           if (this.#unknownAgents.size <= MAX_REPLAY_OPERATIONS) break;
           this.#unknownAgents.delete(oldest);
         }
+      }
+      #sessionExists() {
+        return new FleetLifecycleAuthorityError(
+          "workspace_conflict",
+          "The requested session already exists."
+        );
       }
       #notAnswering(error) {
         return error instanceof TmuxNotAnsweringError ? error : new TmuxNotAnsweringError(error);
@@ -104185,8 +104197,10 @@ function newPaneArgs(options, target2, size2, launch2) {
   ];
 }
 function takeOverArgs(options, target2, launch2) {
-  const { pane, pid } = target2;
+  const { pane, pid, shell } = target2;
   const same8 = `#{==:#{pane_pid}#{${CHAT_PANE_OPTION}},${pid}}`;
+  const plain = /^[\w.+-]+$/u.test(shell);
+  const idle = plain ? `#{&&:${same8},#{==:#{pane_current_command},${shell}}}` : same8;
   const take = [
     // Before the placeholder runs: one that exits at once keeps its pane.
     ...["set-option", "-p", "-t", pane, "remain-on-exit", "on", ";"],
@@ -104194,7 +104208,7 @@ function takeOverArgs(options, target2, launch2) {
     ...markArgs(pane, options)
   ];
   return [
-    ...["if-shell", "-F", "-t", pane, same8],
+    ...["if-shell", "-F", "-t", pane, idle],
     ...[tmuxCommandLine(take), tmuxCommandLine(["display-message", "-p", PANE_CHANGED])]
   ];
 }
@@ -104825,7 +104839,7 @@ async function startChatRuntime(options) {
     return null;
   }
 }
-var sameServer, COMMON_SHELLS, SEMANTIC_PANE_ID, LOOK_AGAIN_MS2, ABSENT_AGAIN_MS, PaneBindings, RELEASE_LIMIT_MS, PaneStamps, pause2, NO_SERVER, REMEMBERED_OPERATIONS, ChatRuntime, createdChat, tmuxAsync, SHELL_START_MS, QUIET_LOOKS, psStoppedChildAsync, PANE_ENV_KEYS;
+var sameServer, COMMON_SHELLS, SEMANTIC_PANE_ID, LOOK_AGAIN_MS2, ABSENT_AGAIN_MS, PaneBindings, RELEASE_LIMIT_MS, PaneStamps, pause2, DAEMON_STOPS, NO_SERVER, REMEMBERED_OPERATIONS, ChatRuntime, createdChat, SHELL_START_MS, QUIET_LOOKS, LOOK_PAUSE_MS, SHELL_AT_WORK, PANE_CHANGED_MEANWHILE, psStoppedChildAsync, PANE_ENV_KEYS;
 var init_chat_runtime = __esm({
   "packages/daemon/src/chat/chat-runtime.ts"() {
     "use strict";
@@ -104936,6 +104950,7 @@ var init_chat_runtime = __esm({
       }
     };
     pause2 = (ms) => new Promise((resolve48) => setTimeout(resolve48, ms).unref());
+    DAEMON_STOPS = "The daemon stops, so no chat was started.";
     NO_SERVER = "No tmux server is running yet.";
     REMEMBERED_OPERATIONS = 64;
     ChatRuntime = class _ChatRuntime {
@@ -104961,6 +104976,8 @@ var init_chat_runtime = __esm({
       /** Ends what waits for tmux when the daemon stops. */
       lifetime = new AbortController();
       unsettled = /* @__PURE__ */ new Set();
+      /** The panes that a chat is about to take over. */
+      beingTaken = /* @__PURE__ */ new Set();
       operations = /* @__PURE__ */ new Map();
       /**
        * Whether `panePid` is the placeholder this daemon started (or took up after
@@ -105035,6 +105052,14 @@ var init_chat_runtime = __esm({
       isOn(server) {
         return !this.disposed && sameServer(this.server.current, server);
       }
+      assertOn(server) {
+        if (this.disposed) throw new ChatPaneCreateError("workspace_unavailable", DAEMON_STOPS);
+        if (!this.isOn(server))
+          throw new ChatPaneCreateError(
+            "pane_creation_failed",
+            "The tmux server was replaced while the chat started."
+          );
+      }
       takeUp(server, log = this.options.log ?? (() => {
       }), taken) {
         const take = (session, pane) => {
@@ -105082,20 +105107,19 @@ var init_chat_runtime = __esm({
         if (server === null) return { ok: false, stage: "pane", reason: NO_SERVER };
         return this.createChatOn(server, request3);
       }
-      async createChatOn(server, request3, origin = null) {
+      async createChatOn(server, request3, origin = null, beforePane) {
         const created = await this.service.create({ harness: request3.harness, cwd: request3.cwd });
         if (!created.ok) {
           if (created.session !== null) await this.service.close(created.session.chatId);
+          if (this.disposed) return { ok: false, stage: "tmux", reason: DAEMON_STOPS };
           return { ok: false, stage: "agent", reason: created.reason };
         }
         const { session } = created;
         const { chatId } = session;
-        const assertOnServer = () => {
-          if (!this.isOn(server))
-            throw new Error("The tmux server was replaced while the chat started.");
-        };
         try {
-          assertOnServer();
+          this.assertOn(server);
+          await beforePane?.();
+          this.assertOn(server);
           const pane = await createChatPane({
             run: (args) => server.run(args, this.lifetime.signal),
             chatId,
@@ -105108,7 +105132,7 @@ var init_chat_runtime = __esm({
             command: placeholderCommand(this.options.cli, chatId),
             ...request3.semanticPaneId !== void 0 && { semanticPaneId: request3.semanticPaneId }
           });
-          assertOnServer();
+          this.assertOn(server);
           return this.adopt(session, request3.harness, pane);
         } catch (error) {
           const reason3 = error instanceof Error ? error.message : String(error);
@@ -105119,7 +105143,8 @@ var init_chat_runtime = __esm({
             return { ok: false, stage: "tmux", reason: reason3 };
           }
           await this.service.close(chatId);
-          return { ok: false, stage: tmuxUnanswered(error) ? "tmux" : "pane", reason: reason3 };
+          if (beforePane && error instanceof ChatPaneCreateError) throw error;
+          return { ok: false, stage: tmuxUnanswered(error) || this.disposed ? "tmux" : "pane", reason: reason3 };
         }
       }
       adopt(session, harness, { pane, pid, ...place }) {
@@ -105263,13 +105288,11 @@ var init_chat_runtime = __esm({
           pane = "",
           sessionPath = "",
           panePath = "",
-          foreground = "",
+          ,
           paneStamp = "",
           chatStamp = "",
-          panePid = "",
-          ...startWords
+          panePid = ""
         ] = facts;
-        const startCommand = startWords.join("	");
         if (pane !== targetPane || !/^\$\d+$/u.test(session) || !/^@\d+$/u.test(window2)) {
           throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
         }
@@ -105280,30 +105303,42 @@ var init_chat_runtime = __esm({
         if (here && chatStamp !== "") {
           throw new ChatPaneCreateError("bad_request", `Pane ${pane} is a chat already.`);
         }
-        if (here) {
-          const busy = await this.settledBusyProgram(
-            server,
-            foreground,
-            panePid,
-            startCommand,
-            factsFormat
-          );
-          if (busy !== null) {
-            throw new ChatPaneCreateError(
-              "bad_request",
-              `That pane is busy: ${busy} is running in it.`
-            );
-          }
-        }
         const semanticPaneId3 = here && paneStamp !== "" ? paneStamp : semanticPaneIdForOperation(origin.operationId);
         const request3 = {
           harness: intent.harness,
-          target: here ? { session, window: window2, pane, pid: panePid, inPlace: true } : intent.placement === "window" ? { session, newWindow: true } : { session, window: window2, sourcePane: pane },
           split: intent.placement === "down" ? "down" : "right",
           cwd,
           semanticPaneId: semanticPaneId3
         };
-        const created = await this.createChatOn(server, request3, origin);
+        if (!here) {
+          const target3 = intent.placement === "window" ? { session, newWindow: true } : { session, window: window2, sourcePane: pane };
+          return this.createOrThrow(server, { ...request3, target: target3 }, origin);
+        }
+        const taken = `${server.identity ?? ""} ${pane}`;
+        if (this.beingTaken.has(taken))
+          throw new ChatPaneCreateError("bad_request", `Another chat is starting in pane ${pane}.`);
+        this.beingTaken.add(taken);
+        try {
+          const look = async () => {
+            const idle = await this.idleShell(server, pane, panePid, factsFormat);
+            if ("whyNot" in idle) throw new ChatPaneCreateError("bad_request", idle.whyNot);
+            return idle.shell;
+          };
+          const shell = await look();
+          const target3 = { session, window: window2, pane, pid: panePid, shell, inPlace: true };
+          return await this.createOrThrow(
+            server,
+            { ...request3, target: target3 },
+            origin,
+            async () => void await look()
+          );
+        } finally {
+          this.beingTaken.delete(taken);
+        }
+      }
+      async createOrThrow(server, request3, origin, beforePane) {
+        this.assertOn(server);
+        const created = await this.createChatOn(server, request3, origin, beforePane);
         if (!created.ok) {
           const codes = {
             agent: "harness_unavailable",
@@ -105325,47 +105360,41 @@ var init_chat_runtime = __esm({
         }
       }
       /**
-       * What keeps a pane from being taken over, or null when it is idle. While
-       * the pane's shell is younger than SHELL_START_MS its startup files may
-       * still run in front (Ubuntu's `locale`, a slow rc), so the check is
+       * The shell that a pane is idle at, by name, or why it can't be taken over.
+       * While the pane's shell is younger than SHELL_START_MS its startup files
+       * may still run in front (Ubuntu's `locale`, a slow rc), so the check is
        * re-read until the pane is idle or that time is up (#922 N4).
        *
        * One idle look isn't enough: between two rounds of a loop the shell is in
        * front as well, and the chat would end that loop. So it must look idle
        * QUIET_LOOKS times in a row, and have done no work in between (#1198).
-       * Every read here is asynchronous (`runAsync`,
-       * `execFile`), so the wait never blocks the daemon's other panes.
+       * Every read here is asynchronous, so the wait never blocks the daemon's
+       * other panes, and it ends when the daemon stops.
        */
-      async settledBusyProgram(server, foreground, panePid, startCommand, format) {
+      async idleShell(server, pane, panePid, format) {
         let busyUntil;
         let idleSince;
         let quiet = 0;
         let before = null;
         for (; ; ) {
-          const look = await this.busyProgram(server, foreground, panePid, startCommand);
+          const facts = (await this.ask(server, format, `There is no pane ${pane}.`)).replace(/\n$/u, "").split("	");
+          const [, , , , , foreground = "", , , pid = "", ...start2] = facts;
+          if (pid !== panePid) return { whyNot: PANE_CHANGED_MEANWHILE };
+          const look = await this.busyProgram(server, foreground, panePid, start2.join("	"));
           const work = "shell" in look ? await this.shellWork(look.shell) : null;
           quiet = work === null ? 0 : work === before ? quiet + 1 : 1;
           before = work;
-          if (quiet === QUIET_LOOKS) return null;
-          const busy = "busy" in look ? look.busy : "a program";
+          if (quiet === QUIET_LOOKS) return { shell: foreground };
+          const whyNot = "busy" in look ? `That pane is busy: ${look.busy} is running in it.` : SHELL_AT_WORK;
           if (work === null && busyUntil === void 0) {
             const age = this.options.processAgeMs ? this.options.processAgeMs(panePid) : await psAgeMs(panePid);
             busyUntil = Date.now() + SHELL_START_MS - (age ?? SHELL_START_MS);
           }
-          if (work === null && Date.now() >= busyUntil) return busy;
+          if (work === null && Date.now() >= busyUntil) return { whyNot };
           if (work !== null) idleSince ??= Date.now();
-          if (quiet === 1 && Date.now() >= idleSince + SHELL_START_MS) return busy;
-          await new Promise((resolve48) => setTimeout(resolve48, 100));
-          let facts;
-          try {
-            facts = (await tmuxAsync(server, format)).replace(/\n$/u, "").split("	");
-          } catch {
-            return busy;
-          }
-          const [, , , , , now = "", , , pid = "", ...start2] = facts;
-          if (pid !== panePid) return busy;
-          foreground = now;
-          startCommand = start2.join("	");
+          if (quiet === 1 && Date.now() >= idleSince + SHELL_START_MS) return { whyNot };
+          await pause2(LOOK_PAUSE_MS);
+          this.assertOn(server);
         }
       }
       async shellWork(pid) {
@@ -105396,7 +105425,7 @@ var init_chat_runtime = __esm({
         let configured = "";
         try {
           configured = basename22(
-            (await tmuxAsync(server, ["show-options", "-gqv", "default-shell"])).trim()
+            (await server.run(["show-options", "-gqv", "default-shell"], this.lifetime.signal)).trim()
           );
         } catch {
           configured = "";
@@ -105469,9 +105498,11 @@ var init_chat_runtime = __esm({
       ...{ chatId: chat.chatId, pane: chat.pane, session: chat.session, window: chat.window },
       semanticPaneId: semanticPaneId3
     });
-    tmuxAsync = (server, args) => server.run(args);
     SHELL_START_MS = 3e3;
     QUIET_LOOKS = 5;
+    LOOK_PAUSE_MS = 100;
+    SHELL_AT_WORK = "The shell in that pane is still working. Try again when it is done.";
+    PANE_CHANGED_MEANWHILE = "That pane changed meanwhile, so it was left alone.";
     psStoppedChildAsync = async (pid) => stoppedChildIn(await psAsync(["-A", "-o", "pid=,ppid=,stat=,comm="]), pid);
     PANE_ENV_KEYS = [
       "PATH",
