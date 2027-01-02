@@ -104,6 +104,15 @@ describe("where a new session goes (#1089)", () => {
     expect(message).toContain(`tmux does not answer, so nothing was ${said}`);
   });
 
+  // Else a person whose lsof never answers gets no way out (#1198).
+  it("names the command that says what to do, when the app can't show that", () => {
+    const more = new TmuxNotAnsweringError(new Error("lsof did not answer.\n  Do this: …"));
+    expect(more.message).toContain(
+      `started: lsof did not answer. Your sessions can still be there. Try again when tmux answers, or run "tmux-ide restore --dry-run" to see what you can do.`,
+    );
+    expect(new TmuxNotAnsweringError(new Error("busy")).message).not.toContain("tmux-ide start");
+  });
+
   it("goes to the daemon's own server while that answers", async () => {
     const r = rig();
     r.use();

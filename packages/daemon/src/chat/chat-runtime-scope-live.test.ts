@@ -697,6 +697,7 @@ describe
           commandLine: (asked) => (String(asked) === pid ? line : "bash -l"),
           shellChildren: () => (kids === null ? null : [...kids]),
           foregroundGroup: () => child,
+          workDone: () => "0:00.01",
         });
         const create = runtime.create({
           operationId,
@@ -846,6 +847,26 @@ describe
           intent: { target: { pane: idle }, harness: "custom", placement: "here" },
         }),
       ).rejects.toMatchObject({ code: "bad_request" });
+    }, 120_000);
+
+    it("here never ends a fast loop in the pane's shell (#1198)", async () => {
+      const b = bench();
+      const runtime = await b.start();
+      const pane = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+        .trim();
+      await waitForIdleShell(b, pane);
+      const shell = b.run(["display-message", "-p", "-t", pane, "#{pane_pid}"]);
+      b.run(["send-keys", "-t", pane, "while :; do /usr/bin/true; done", "Enter"]);
+      await new Promise((resolve) => setTimeout(resolve, 3_500));
+      for (let attempt = 0; attempt < 20; attempt += 1)
+        await expect(
+          runtime.create({
+            operationId: `op-loop-${attempt}`,
+            intent: { target: { pane }, harness: "custom", placement: "here" },
+          }),
+        ).rejects.toMatchObject({ code: "bad_request" });
+      expect(b.run(["display-message", "-p", "-t", pane, "#{pane_pid}"])).toBe(shell);
     }, 120_000);
 
     it("the idle check's edges (#922 review 3)", async () => {

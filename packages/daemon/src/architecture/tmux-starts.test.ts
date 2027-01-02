@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { sourceFiles } from "../../test-support/folder-imports.ts";
 import {
+  nodeTimeLimits,
   processStarts,
   softTmuxLimits,
   startListProblems,
@@ -143,7 +144,10 @@ const OTHER_PROGRAMS: readonly (readonly [start: string, runs: string])[] = [
     "open or xdg-open.",
   ],
   ["packages/tmux-bridge/src/refused-socket.ts: lsof, execFileSync LSOF", "lsof."],
-  ["packages/tmux-bridge/src/refused-socket.ts: lsofAsync, execFile LSOF", "lsof."],
+  [
+    "packages/tmux-bridge/src/run-program.ts: runProgram, execFile program",
+    "What its caller names. tmux only for the entry.",
+  ],
   ["packages/tmux-bridge/src/runner.ts: _spawner, hands on spawn", "tsx, for the session monitor."],
 ];
 
@@ -217,6 +221,53 @@ describe("a tmux call with a time limit", () => {
     ["a file without tmux", "execFile(git, args, { timeout: 5 })", false, 0],
   ])("is judged right: %s", (_, call, starts, count) => {
     expect(softTmuxLimits("a.ts", `function f() { ${call} }`, starts)).toHaveLength(count);
+  });
+});
+
+/**
+ * Calls with Node's own `timeout`, which can give a late answer as an empty or a
+ * shorter one (see run-program.ts). What that does at worst in each was looked at
+ * on card #1198. This list may only get shorter.
+ */
+const NODE_LIMITS: readonly string[] = [
+  "packages/daemon/src/chat/claude-agent-command.ts: runVersion, path",
+  'packages/daemon/src/lib/archive-lock.ts: startedLater, "/bin/ps"',
+  "packages/daemon/src/lib/daemon-service-manager.ts: runCommand, file",
+  "packages/daemon/src/lib/development-build-manager.ts: command, executable",
+  'packages/daemon/src/lib/development-container.ts: developmentContainer, "/usr/bin/ssh-keygen"',
+  'packages/daemon/src/lib/development-container.ts: run, "docker"',
+  'packages/daemon/src/lib/development-diagnostics.ts: developmentDiagnostics, "git"',
+  "packages/daemon/src/lib/development-ssh.ts: developmentSshHandshake, authority.executable",
+  'packages/daemon/src/lib/orphaned-control-clients.ts: listProcesses, "/bin/ps"',
+  "packages/daemon/src/lib/project-readiness-probe.ts: runCommand, executable",
+  'packages/daemon/src/lib/project-resolver.ts: runGit, "git"',
+  'packages/daemon/src/lib/tmux-server-process.ts: readProcessStartMark, "/bin/ps"',
+  'packages/daemon/src/lib/tmux-server-registration.ts: tmuxServerProcessReplaced, "/bin/ps"',
+  'packages/daemon/src/lib/tmux-socket-keeper.ts: touch, "/usr/bin/touch"',
+  'packages/daemon/src/tui/detect/process-tree.ts: readProcessTableAsync, "ps"',
+  'packages/daemon/src/tui/mirror/runtime/host-local-tmux-adapter.ts: runTmux, "tmux"',
+];
+
+describe("a program with a time limit that the daemon doesn't wait for", () => {
+  it("runs through runProgram", { timeout: 60_000 }, () => {
+    const actual = productFiles().flatMap((file) =>
+      nodeTimeLimits(file, readFileSync(join(REPO, file), "utf8")),
+    );
+    const whatToDo = "Use runProgram of @tmux-ide/tmux-bridge, which fails at its limit.";
+    expect(startListProblems(NODE_LIMITS, actual, whatToDo).join("\n")).toBe("");
+  });
+
+  const IMPORT = `import { execFile, execFileSync } from "node:child_process";\n`;
+  it.each([
+    ["a call", 'execFile("ps", [], { timeout: 5 }, done)', 1],
+    ["a promise", 'promisify(execFile)("ps", [], { timeout: 5 })', 1],
+    ["a promise with a name", 'const run = promisify(execFile); run("ps", [], { timeout: 5 })', 1],
+    ["a short property", 'execFile("ps", [], { timeout }, done)', 1],
+    ["a call that waits", 'execFileSync("ps", [], { timeout: 5 })', 0],
+    ["no limit", 'execFile("ps", [], {}, done)', 0],
+    ["a limit of something else", 'execFile("ps", [], {}, done); wait({ timeout: 5 })', 0],
+  ])("is judged right: %s", (_, call, count) => {
+    expect(nodeTimeLimits("a.ts", `${IMPORT}function f() { ${call}; }`)).toHaveLength(count);
   });
 });
 
