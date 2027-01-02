@@ -27353,6 +27353,7 @@ var init_pane_request_marks = __esm({
 
 // packages/daemon/src/lib/tmux-unanswered.ts
 function sessionTmuxError(error) {
+  if (error instanceof TmuxReadStopped) return error;
   const byTmux = typeof error?.stderr === "string";
   return byTmux ? classifyTmuxError(error) : error;
 }
@@ -27361,8 +27362,8 @@ function sessionTmuxRun(run2, signal) {
     try {
       return await run2(args, signal);
     } catch (error) {
-      if (error instanceof TmuxReadStopped) throw error;
-      if (signal?.aborted) throw new TmuxReadStopped("The daemon stops", { cause: error });
+      if (signal?.aborted && !(error instanceof TmuxReadStopped))
+        throw new TmuxReadStopped("The daemon stops", { cause: error });
       throw sessionTmuxError(error);
     }
   };
@@ -105289,9 +105290,8 @@ var init_chat_runtime = __esm({
       /** What tmux says; `missing` when it knows no such target. */
       async ask(server, args, missing) {
         try {
-          return await server.run(args, this.lifetime.signal);
-        } catch (cause) {
-          const error = sessionTmuxError(cause);
+          return await sessionTmuxRun(server.run, this.lifetime.signal)(args);
+        } catch (error) {
           if (!tmuxUnanswered(error)) throw new ChatPaneCreateError("bad_request", missing);
           const { message: message2 } = new TmuxNotAnsweringError(error, "no chat was started");
           throw new ChatPaneCreateError("workspace_unavailable", message2);
