@@ -6,6 +6,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import {
   TERMINAL_ATTACHMENT_ISSUE_PATH,
@@ -25,13 +26,17 @@ const found = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 const token = `owner-${randomUUID()}`;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-describe.skipIf(!found).sequential("beside a frozen tmux", { timeout: 60_000 }, () => {
+describe.skipIf(!found).sequential.each([
+  ["room", false],
+  ["no room", true],
+])("beside a frozen tmux whose queue has %s", { timeout: 60_000 }, (_, full) => {
   const executable = found && realpathSync(found);
   let root = "";
   let socket = "";
   let serverPid = 0;
   let thaw: ReturnType<typeof spawn> | null = null;
   let handle: EmbeddedDaemonHandle | null = null;
+  const waiting: Socket[] = [];
   const saved = new Map<string, string | undefined>();
 
   const tmux = (...args: string[]) =>
@@ -44,15 +49,25 @@ describe.skipIf(!found).sequential("beside a frozen tmux", { timeout: 60_000 }, 
   const size = () => tmux("display-message", "-p", "-t", "=work:", "#{window_layout}");
 
   /** By itself after a while, or a daemon that waits for tmux would stop this test too. */
-  const freeze = () => {
+  const freeze = async () => {
     const line = `sleep 25; kill -CONT ${serverPid}`;
     thaw = spawn("/bin/sh", ["-c", line], { stdio: "ignore", detached: true });
     process.kill(serverPid, "SIGSTOP");
+    // Until the system refuses. On Linux the next client waits, on macOS it is refused.
+    for (let connected = full; connected; ) {
+      const client = createConnection({ path: socket });
+      waiting.push(client);
+      connected = await new Promise<boolean>((resolve) => {
+        client.once("connect", () => resolve(true));
+        client.on("error", () => resolve(false));
+      });
+    }
   };
   const goOn = () => {
     if (thaw?.pid) process.kill(-thaw.pid, "SIGKILL");
     thaw = null;
     if (serverPid) process.kill(serverPid, "SIGCONT");
+    for (const client of waiting.splice(0)) client.destroy();
   };
   /** What came of `work`, which must not hold up this process, and how long it took. */
   const besideOthers = async <T>(work: () => Promise<T>) => {
@@ -177,7 +192,7 @@ describe.skipIf(!found).sequential("beside a frozen tmux", { timeout: 60_000 }, 
     it("doesn't open, and leaves nothing behind", async () => {
       const before = size();
       const { attach } = await terminal();
-      freeze();
+      await freeze();
       const { result } = await besideOthers(attach);
       expect(result).not.toEqual({ status: "fulfilled", value: "ready" });
       goOn();
@@ -194,7 +209,7 @@ describe.skipIf(!found).sequential("beside a frozen tmux", { timeout: 60_000 }, 
       expect(await attach()).toBe("ready");
       expect(sessions()).toHaveLength(2);
       const before = size();
-      freeze();
+      await freeze();
       const stopping = handle!;
       handle = null;
       const { took } = await besideOthers(async () => {
@@ -222,7 +237,7 @@ describe.skipIf(!found).sequential("beside a frozen tmux", { timeout: 60_000 }, 
         webSocketUrl: "ws://127.0.0.1:1/v2/terminal/pane-streams/redeem",
         ...(signal ? { signal } : {}),
       });
-    freeze();
+    await freeze();
     const late = await besideOthers(() => start());
     expect(late.result.status).toBe("rejected");
     const stopped = await besideOthers(() => start(AbortSignal.timeout(200)));
@@ -255,7 +270,7 @@ describe.skipIf(!found).sequential("beside a frozen tmux", { timeout: 60_000 }, 
       observation: () => observation as never,
       runPinnedTmux: run,
     });
-    freeze();
+    await freeze();
     const { result, took } = await besideOthers(() =>
       resize(
         { sessionId, windowId, expectedLayout: layout, path: [0], axis: "cols", boundary: 20 },
@@ -269,7 +284,8 @@ describe.skipIf(!found).sequential("beside a frozen tmux", { timeout: 60_000 }, 
       ),
     );
     expect(result).toMatchObject({ value: { status: "refused", reason: "unsupported" } });
-    expect(took).toBeGreaterThan(3_000);
+    // It did ask tmux. A full queue refuses at once on macOS.
+    if (!full) expect(took).toBeGreaterThan(3_000);
     goOn();
     expect(size()).toBe(layout);
   });
