@@ -46,14 +46,39 @@ it.each([
     // The daemon's own way to ask.
     const look = () =>
       withoutWaiting(lookForHolder(socket, { ...asyncRefusalProbe, platform: "darwin" }));
+    // As the real one, it answers after it has given the process.
     const lsof = (error: object | null) =>
-      vi
-        .mocked(execFile)
-        .mockImplementationOnce(((...given: unknown[]) =>
-          (given.at(-1) as (...answer: unknown[]) => void)(error, others)) as never);
+      vi.mocked(execFile).mockImplementationOnce(((...given: unknown[]) => {
+        queueMicrotask(() => (given.at(-1) as (...answer: unknown[]) => void)(error, others));
+        return {};
+      }) as never);
     lsof(null);
     expect(await look()).toBe("nobody");
     lsof(Object.assign(new Error("lsof"), asyncEnd));
     expect(await look()).toEqual(answer);
   },
 );
+
+// With Node's own limit the list is then empty or cut off, and a second server can start.
+it("doesn't trust an lsof that answered in time while this process was busy", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "refused-lsof-"));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const socket = join(folder, "s.sock");
+  writeFileSync(socket, "");
+  const real = await vi.importActual<typeof import("node:child_process")>("node:child_process");
+  // The same call, but of a program that names another socket at once and the right one later.
+  const list = `printf 'p1\\ncother\\nn/tmp/other\\n'; sleep 0.2; printf 'p42\\nctmux\\nn${socket}\\n'`;
+  vi.mocked(execFile).mockImplementationOnce(((_: string, __: string[], ...rest: never[]) => {
+    const child = real.execFile("/bin/sh", ["-c", list], ...(rest as unknown as [object]));
+    // Busy from the first line until after the limit of 2 s.
+    child.stdout?.once("data", () =>
+      setImmediate(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2_500)),
+    );
+    return child;
+  }) as never);
+  const probe = { ...asyncRefusalProbe, platform: "darwin" as const };
+  expect(await withoutWaiting(lookForHolder(socket, probe))).toEqual({
+    unclear: "lsof did not answer within 2 s",
+    late: true,
+  });
+}, 20_000);
