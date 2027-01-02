@@ -14,9 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest chats", ref: 6fb70625ae6b0a63304ff02cb74cb8f4e3ff2a02, files: "src/chat/chat-agent-state-live.test.ts src/chat/chat-panes-live.test.ts src/chat/chat-runtime-live.test.ts src/chat/chat-runtime-scope-live.test.ts" }
-          - { name: "rest servers", ref: 6fb70625ae6b0a63304ff02cb74cb8f4e3ff2a02, files: "src/lib/__tests__/second-server-live.test.ts src/lib/__tests__/server-returns-live.test.ts src/lib/embedded-tmux-server-owners-live.test.ts src/lib/__tests__/slow-tmux-live.test.ts src/lib/__tests__/project-actions-frozen-tmux-live.test.ts" }
-          - { name: "rest units 3 times, normal config", ref: 6fb70625ae6b0a63304ff02cb74cb8f4e3ff2a02, files: "src/architecture/tmux-starts.test.ts src/chat/chat-runtime.test.ts src/lib/refused-socket-lsof.test.ts src/lib/run-program.test.ts src/lib/tmux-start.test.ts" }
+          - { name: "rest chats 3 times", ref: 6779eb2144a4648659d021179d15d2cd65979de9, files: "src/chat/chat-agent-state-live.test.ts src/chat/chat-panes-live.test.ts src/chat/chat-runtime-live.test.ts src/chat/chat-runtime-scope-live.test.ts" }
+          - { name: "rest units 3 times, normal config", ref: 6779eb2144a4648659d021179d15d2cd65979de9, files: "src/chat/chat-runtime-server.test.ts src/chat/chat-runtime.test.ts src/lib/process-work.test.ts src/restore-marks.test.ts" }
     steps:
       - uses: actions/checkout@v4
         with:
