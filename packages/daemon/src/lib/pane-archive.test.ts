@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { ArchiveEntry } from "./archive-record.ts";
-import { createPaneArchive, settledArchive } from "./pane-archive.ts";
+import { createPaneArchive, settledArchive, type PaneMarks } from "./pane-archive.ts";
 import { PaneCommandRefused, type PaneCommand } from "./pane-tmux.ts";
 
+const TILED = "ab12,9x9,0,0{4x9,0,0,1,4x9,5,0,2}";
 const ID = "4b0f3a52-7a55-4a3c-8c0e-3f2f5f9f6a10";
 
 interface FakePane {
@@ -13,16 +14,18 @@ interface FakePane {
   readonly zoomed?: boolean;
   readonly active?: boolean;
   readonly id?: string;
+  readonly layout?: string;
+  readonly sessions?: number;
 }
 
 /** Answers with these panes; `answers` are what the commands give, in turn. */
 function rig(panes: readonly FakePane[], ...answers: readonly (string | Error)[]) {
   const sent: PaneCommand[] = [];
   const left = [...answers];
-  const line = ({ name, window = "1", stamp, mark, zoomed, active, id }: FakePane) =>
+  const line = ({ name, window = "1", stamp, mark, id, ...pane }: FakePane) =>
     [
-      ...["$1", `%${name}`, `@${window}`, "ab12,9x9,0,0{4x9,0,0,1,4x9,5,0,2}"],
-      ...[zoomed ? "1" : "0", active ? "1" : "0"],
+      ...["$1", `%${name}`, `@${window}`, pane.layout ?? TILED],
+      ...[pane.zoomed ? "1" : "0", pane.active ? "1" : "0", String(pane.sessions ?? 1)],
       ...[id ?? `pane.${name}`, stamp ?? `window.${window}`, mark ?? ""],
     ].join("\t");
   const archive = createPaneArchive({
@@ -70,7 +73,7 @@ describe("archiving a pane", () => {
     const pane = await found("2");
     expect(pane.place).toEqual({
       windowId: "window.1",
-      layouts: [layout("123", null, "ab12,9x9,0,0{4x9,0,0,1,4x9,5,0,2}")],
+      layouts: [layout("123", null, TILED)],
     });
     expect(await archive.archive(pane, ID)).toEqual({ outcome: "done" });
     expect(sent).toHaveLength(1);
@@ -116,11 +119,7 @@ describe("archiving a pane", () => {
     ];
     const { place } = await found("3", before);
     // Without 5, which is gone, and with the newest of the same panes.
-    expect(place?.layouts.map((kept) => kept.layout)).toEqual([
-      "old",
-      "234",
-      "ab12,9x9,0,0{4x9,0,0,1,4x9,5,0,2}",
-    ]);
+    expect(place?.layouts.map((kept) => kept.layout)).toEqual(["old", "234", TILED]);
   });
 
   it("keeps them for the last pane of the window too, which doesn't move", async () => {
@@ -143,6 +142,27 @@ describe("archiving a pane", () => {
   });
 });
 
+describe("a list of panes", () => {
+  const read = (output: string) =>
+    createPaneArchive({
+      listPanes: () => Promise.resolve(output),
+      run: () => Promise.reject(new Error("not asked")),
+    }).find({ sessionName: "work", paneId: "pane.1" }, []);
+  const line = (id: string, paneId: string) =>
+    ["$1", id, "@1", TILED, "0", "0", "1", paneId, "window.1", ""].join("\t");
+
+  it("may have lines of a hook in it", async () => {
+    const output = `hello\n\n${line("%1", "pane.1")}\na\tb\n${line("%2", "pane.2")}\n`;
+    expect(await read(output)).toMatchObject({ moves: true });
+  });
+
+  it.each(["pane.\t2", "pane.\n2"])("is refused with %j for a neighbour", async (bad) => {
+    expect(await read(`${line("%1", "pane.1")}\n${line("%2", bad)}`)).toEqual({
+      ...{ outcome: "refused", reason: "unreadable" },
+    });
+  });
+});
+
 describe("restoring a pane", () => {
   const restore = async (panes: readonly FakePane[], name: string, entry_: ArchiveEntry) => {
     const { archive, sent } = rig(panes);
@@ -155,13 +175,13 @@ describe("restoring a pane", () => {
 
   it("joins, sorts, arranges and zooms, in one request", async () => {
     expect(
-      await restore([...named("432"), AWAY("1")], "1", entry("1", 1, [layout("1234", "3")])),
+      await restore([...named("432"), AWAY("1")], "1", entry("1", 1, [layout("1234", "1")])),
     ).toEqual([
       "join-pane -d -s %1 -t %2",
       "swap-pane -d -s %1 -t %4",
       "swap-pane -d -s %2 -t %3",
       "select-layout -t @1 1234",
-      "resize-pane -Z -t %3",
+      "resize-pane -Z -t %1",
     ]);
   });
 
@@ -214,6 +234,37 @@ describe("restoring a pane", () => {
     const stayed = [{ name: "1" }, { name: "2", mark: ID }];
     expect(await restore(stayed, "2", entry("2", 1, place))).toEqual([]);
     expect(await restore([AWAY("2")], "2", entry("2", 1, [], { place: null }))).toEqual([]);
+  });
+
+  it("keeps the zoom of now, and not the one of then", async () => {
+    const zoomedNow = named("13").map((pane) => ({
+      ...pane,
+      zoomed: true,
+      active: pane.name === "3",
+    }));
+    const then = entry("2", 1, [layout("123", "1")]);
+    const back = ["join-pane -d -s %2 -t %1", "select-layout -t @1 123"];
+    expect(await restore([...zoomedNow, AWAY("2")], "2", then)).toEqual([
+      ...back,
+      "resize-pane -Z -t %3",
+    ]);
+    expect(await restore([...named("13"), AWAY("2")], "2", then)).toEqual(back);
+    // A single pane couldn't keep it.
+    const two = entry("2", 1, [layout("12", "1")]);
+    expect((await restore([{ name: "1" }, AWAY("2")], "2", two)).at(-1)).toBe(
+      "resize-pane -Z -t %1",
+    );
+  });
+
+  it("stays where it is when its window is in another session too", async () => {
+    const away = { ...AWAY("2"), sessions: 2 };
+    const record = entry("2", 1, [layout("12")]);
+    expect(await restore([{ name: "1" }, away], "2", record)).toEqual([]);
+    // The window stays there with something in it.
+    expect(await restore([{ name: "1" }, away, { ...away, name: "5" }], "2", record)).toHaveLength(
+      2,
+    );
+    expect(await restore([{ name: "1", mark: "other" }, away], "2", record)).toHaveLength(1);
   });
 
   it("refuses a pane that isn't archived under this record", async () => {
@@ -292,11 +343,22 @@ describe("an outcome", () => {
   });
 
   it("that is unknown is settled by the mark in a later list", () => {
-    const record = { id: ID, paneId: "pane.1" };
-    const other = { paneId: "pane.2", mark: ID };
-    expect(settledArchive(record, [other, { paneId: "pane.1", mark: ID }])).toBe("archived");
-    expect(settledArchive(record, [other, { paneId: "pane.1", mark: "" }])).toBe("not-archived");
-    expect(settledArchive(record, [{ paneId: "pane.1", mark: "x" }])).toBe("not-archived");
-    expect(settledArchive(record, [other])).toBe("gone");
+    const server = { socketPath: "/tmp/t", pid: 5, startTime: 7 };
+    const record = { id: ID, paneId: "pane.1", server };
+    const settled = (names: Record<string, string>, more: Partial<PaneMarks> = {}) =>
+      settledArchive(record, {
+        ...{ server: { ...server }, complete: true },
+        panes: Object.entries(names).map(([name, mark]) => ({ paneId: `pane.${name}`, mark })),
+        ...more,
+      });
+    expect(settled({ 2: ID, 1: ID })).toBe("archived");
+    expect(settled({ 2: ID, 1: "" })).toBe("not-archived");
+    expect(settled({ 1: "x" })).toBe("not-archived");
+    expect(settled({ 2: ID })).toBe("gone");
+    for (const panes of [{}, { 1: "" }, { 1: ID }]) {
+      expect(settled(panes, { complete: false })).toBe("not-known");
+      for (const other of [{ socketPath: "/tmp/u" }, { pid: 6 }, { startTime: 8 }])
+        expect(settled(panes, { server: { ...server, ...other } })).toBe("not-known");
+    }
   });
 });

@@ -4,7 +4,12 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ArchiveEntry } from "./archive-record.ts";
-import { ARCHIVED_OPTION, createPaneArchive, settledArchive } from "./pane-archive.ts";
+import {
+  ARCHIVED_OPTION,
+  createPaneArchive,
+  settledArchive,
+  type PaneMarks,
+} from "./pane-archive.ts";
 import { createPaneTmux } from "./pane-tmux.ts";
 import { createPinnedWorkspaceTmuxAsyncRunner } from "./workspace-pane-creation.ts";
 
@@ -94,6 +99,7 @@ describe.skipIf(!executable).sequential("archiving panes, live tmux", () => {
         server: { pid, startTime },
       }),
     );
+    const server = { socketPath: socket, pid: Number(pid), startTime: Number(startTime) };
     /** The records, as the daemon will keep them. */
     const entries: ArchiveEntry[] = [];
     const find = async (name: string, sessionName = "work") => {
@@ -105,7 +111,7 @@ describe.skipIf(!executable).sequential("archiving panes, live tmux", () => {
       const pane = await find(name, sessionName);
       const entry = {
         ...{ id: randomUUID(), state: "archived", archivedAt: entries.length },
-        ...{ paneId: pane.paneId, place: pane.place },
+        ...{ paneId: pane.paneId, place: pane.place, server },
       } as ArchiveEntry;
       entries.push(entry);
       return { entry, result: await archive.archive(pane, entry.id) };
@@ -121,16 +127,22 @@ describe.skipIf(!executable).sequential("archiving panes, live tmux", () => {
       if (result.outcome === "done") entries.splice(entries.indexOf(entry), 1);
       return result;
     };
+    /** tmux 3.8 also writes in a layout which panes were active, and in what order. */
+    const withoutFocus = (list: string) => list.replace(/"[al]":\w+,/gu, "");
     /** Everything that a restore is to bring back. Without the numbers of panes in the layout. */
     const state = (window = home) =>
-      tmux(
-        ...["list-panes", "-t", window, "-F"],
-        `#{@tmux_ide_pane_id} #{pane_pid} #{pane_width}x#{pane_height}+#{pane_left}+#{pane_top} #{window_layout} #{window_zoomed_flag} #{${ARCHIVED_OPTION}}`,
+      withoutFocus(
+        tmux(
+          ...["list-panes", "-t", window, "-F"],
+          `#{@tmux_ide_pane_id} #{pane_pid} #{pane_width}x#{pane_height}+#{pane_left}+#{pane_top} #{window_layout} #{window_zoomed_flag} #{${ARCHIVED_OPTION}}`,
+        ),
       );
     const all = () =>
-      tmux(
-        ...["list-panes", "-a", "-F"],
-        `#{session_name} #{window_id} #{window_layout} #{pane_id} #{pane_pid} #{@tmux_ide_pane_id} #{${ARCHIVED_OPTION}}`,
+      withoutFocus(
+        tmux(
+          ...["list-panes", "-a", "-F"],
+          `#{session_name} #{window_id} #{window_layout} #{pane_id} #{pane_pid} #{@tmux_ide_pane_id} #{${ARCHIVED_OPTION}}`,
+        ),
       );
     const names = (window = home) =>
       tmux("list-panes", "-t", window, "-F", "#{@tmux_ide_pane_id}")
@@ -138,11 +150,13 @@ describe.skipIf(!executable).sequential("archiving panes, live tmux", () => {
         .split("\n")
         .join("");
     /** The list that settles an unknown outcome. */
-    const listed = () =>
-      tmux("list-panes", "-a", "-F", `#{@tmux_ide_pane_id}\t#{${ARCHIVED_OPTION}}`)
+    const listed = (): PaneMarks => ({
+      ...{ server, complete: true },
+      panes: tmux("list-panes", "-a", "-F", `#{@tmux_ide_pane_id}\t#{${ARCHIVED_OPTION}}`)
         .split("\n")
         .map((line) => line.split("\t"))
-        .map(([paneId, mark]) => ({ paneId: paneId!, mark: mark! }));
+        .map(([paneId, mark]) => ({ paneId: paneId!, mark: mark! })),
+    });
     return {
       ...{
         tmux,
@@ -536,5 +550,99 @@ describe.skipIf(!executable).sequential("archiving panes, live tmux", () => {
     expect(r.names()).toBe("adbc");
     client.stdin.end();
     await ended;
+  });
+
+  const canFloat = spawnSync(executable, ["list-commands", "new-pane"]).status === 0;
+  const float = (r: ReturnType<typeof rig>, name: string) =>
+    r.named(name, r.tmux("new-pane", "-d", "-t", r.panes.a!, "-P", "-F", "#{pane_id}", "cat"));
+
+  it.skipIf(!canFloat)("refuses a floating pane, also while another is zoomed", async () => {
+    const r = rig();
+    r.split("b", "a", ["-v"]);
+    float(r, "f");
+    const before = r.all();
+    const find = (name: string) =>
+      r.archive.find({ sessionName: "work", paneId: `pane.${name}` }, []);
+    expect(await find("f")).toEqual({ outcome: "refused", reason: "pane-floating" });
+    r.tmux("resize-pane", "-Z", "-t", r.panes.b!);
+    // tmux 3.8 still says which one floats.
+    expect(["pane-floating", "zoomed-with-floating"]).toContain(
+      ((await find("f")) as { reason?: string }).reason,
+    );
+    r.tmux("resize-pane", "-Z", "-t", r.panes.b!);
+    expect(r.all()).toBe(before);
+  });
+
+  it.skipIf(!canFloat)("brings a pane back beside its neighbour under a floating one", async () => {
+    const r = rig();
+    r.split("b", "a", ["-v", "-l", "18"]);
+    float(r, "f");
+    const floating = () => r.show("f", "#{pane_floating_flag} #{pane_width}x#{pane_height}");
+    const before = floating();
+    for (const name of ["a", "b"]) {
+      expect(await r.back(await r.away(name))).toEqual({ outcome: "done" });
+      expect(r.names()).toBe("abf");
+      expect(floating()).toBe(before);
+      expect(r.show(name, `<#{${ARCHIVED_OPTION}}>`)).toBe("<>");
+    }
+    // tmux 3.7 can't read its own layout with a floating pane: a known limit.
+    if (r.show(r.home, "#{window_layout}").startsWith("{"))
+      expect(r.show("b", "#{pane_height}")).toBe("18");
+
+    // Alone with the floating one it stays.
+    r.tmux("kill-pane", "-t", r.panes.b!);
+    const all = r.all();
+    const a = await r.away("a");
+    expect(r.names()).toBe("af");
+    expect(await r.back(a)).toEqual({ outcome: "done" });
+    expect(r.all()).toBe(all);
+  });
+
+  it("ends no other session that only has the window of the archived pane", async () => {
+    const r = rig();
+    r.four();
+    const c = await r.away("c");
+    const own = r.show("c", "#{window_id}");
+    r.tmux("new-session", "-d", "-s", "other", "cat");
+    r.tmux("link-window", "-d", "-s", own, "-t", "=other:");
+    r.tmux("kill-pane", "-t", "=other:0");
+    expect(await r.back(c)).toEqual({ outcome: "done" });
+    expect(r.tmux("list-sessions", "-F", "#{session_name}")).toBe("other\nwork");
+    expect(r.show("c", `#{window_id}#{${ARCHIVED_OPTION}}`)).toBe(own);
+  });
+
+  it("does nothing when its window got into another session on the way", async () => {
+    const r = rig();
+    r.four();
+    const c = await r.away("c");
+    r.tmux("new-session", "-d", "-s", "other", "cat");
+    r.justBefore(() =>
+      r.tmux("link-window", "-d", "-s", r.show("c", "#{window_id}"), "-t", "=other:"),
+    );
+    expect(await r.back(c)).toMatchObject({ outcome: "refused", reason: "state-changed" });
+    expect(r.show("c", `#{${ARCHIVED_OPTION}}`)).toBe(c.id);
+  });
+
+  it("keeps a zoom that began or ended meanwhile", async () => {
+    const r = rig();
+    r.four();
+    const plain = r.state();
+    const c = await r.away("c");
+    r.tmux("resize-pane", "-Z", "-t", r.panes.b!);
+    expect(await r.back(c)).toEqual({ outcome: "done" });
+    expect(r.show("b", "#{window_zoomed_flag}#{pane_active}")).toBe("11");
+    const again = await r.away("c");
+    r.tmux("resize-pane", "-Z", "-t", r.panes.b!);
+    expect(await r.back(again)).toEqual({ outcome: "done" });
+    expect(r.state()).toBe(plain);
+  });
+
+  it("doesn't call it refused when a hook closes the pane after the mark", async () => {
+    const r = rig();
+    r.four();
+    r.tmux("set-hook", "-g", "after-set-option[90]", `kill-pane -t ${r.panes.c}`);
+    const { entry, result } = await r.put("c");
+    expect(result).toMatchObject({ outcome: "unknown" });
+    expect(settledArchive(entry, r.listed())).toBe("gone");
   });
 });
