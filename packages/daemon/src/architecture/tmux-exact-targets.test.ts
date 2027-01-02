@@ -33,7 +33,11 @@ const CHECKED_BY_HAND: Readonly<Record<string, readonly string[]>> = {
   "packages/daemon/src/lib/chrome-updater-owner.ts": ["target"],
   "packages/daemon/src/lib/daemon-embed.ts": ["await monitorTarget(candidate, signal)"],
   "packages/daemon/src/lib/development-container.ts": ['"ed25519"'],
-  "packages/daemon/src/lib/fleet-lifecycle-authority.ts": ["target"],
+  "packages/daemon/src/lib/fleet-lifecycle-authority.ts": [
+    // In a `kill-session` line for a person, which reads `=name` as that one session.
+    "=newSession",
+    "target",
+  ],
   // A pane id, or the place of a new pane in an exact session or in a window id.
   "packages/daemon/src/lib/pane-request-marks.ts": ["target"],
   "packages/daemon/src/lib/pane-split-command.ts": ["placeholder", "source", "target"],
