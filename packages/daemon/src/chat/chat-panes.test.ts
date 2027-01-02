@@ -51,7 +51,7 @@ const MARKS = (pane: string) =>
     `'set-option' '-p' ${pane}'@tmux_ide_pane_id' 'pane.new' ;`,
     `'display-message' '-p' ${pane}'chat #{session_id} #{window_id} #{pane_id} #{?pane_dead,dead,#{pane_pid}}'`,
   ].join(" ");
-const RUNS_CHAT = `#{m:*${CHAT}*,#{pane_start_command}}`;
+const RUNS_CHAT = `#{m:*cli.js* chat ${CHAT},#{pane_start_command}}`;
 
 describe("createChatPane", () => {
   const split = { session: "$1", window: "@2", sourcePane: "%3" };
@@ -155,7 +155,7 @@ describe("createChatPane", () => {
     const answers = { "split-window": new Error("no space for new pane"), "list-panes": "-\n" };
     const { calls, run } = recorder(answers);
     await expect(createChatPane({ ...base, run })).rejects.toThrow("no space for new pane");
-    expect(calls).toHaveLength(2);
+    expect(calls.map(([command]) => command)).not.toContain("if-shell");
   });
 
   it.each([
@@ -183,13 +183,20 @@ describe("createChatPane", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("compares no name of the CLI that means something in a pattern", async () => {
+    const { calls, run } = recorder({ "split-window": chatPaneAnswer("%7", 4242) });
+    const command = ["/usr/bin/node", "/opt/[a]*.js", "chat", CHAT];
+    await createChatPane({ ...base, run, command });
+    expect(calls[0]!.at(-2)).toBe(`#{m:* chat ${CHAT},#{pane_start_command}}`);
+  });
+
   it("gives a pane it could not take over a shell back, only when it runs ours or nothing", async () => {
     const { calls, run } = recorder({ "list-panes": "-\n", "show-options": "/bin/zsh\n" });
     await expect(createChatPane({ ...base, run, target: here })).rejects.toThrow(/did not start/u);
     const own = "'set-option' '-p' '-u' '-t' '%3' 'remain-on-exit'";
     expect(calls.at(-1)).toEqual([
       ...["if-shell", "-F", "-t", "%3", `#{||:#{pane_dead},${RUNS_CHAT}}`],
-      `${own} ; 'respawn-pane' '-k' '-t' '%3' '-c' '/work' '/bin/zsh'`,
+      `${own} ; 'set-option' '-p' '-u' '-t' '%3' '@tmux_ide_chat' ; 'respawn-pane' '-k' '-t' '%3' '-c' '/work' '/bin/zsh'`,
       own,
     ]);
   });

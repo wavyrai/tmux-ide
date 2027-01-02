@@ -11,7 +11,8 @@ import {
   waitForIdleShell,
 } from "./__fixtures__/chat-runtime-bench.ts";
 import { startsPlaceholder } from "./__fixtures__/fake-chat-tmux.ts";
-import type { TmuxRun } from "./chat-panes.ts";
+import type { ChatId } from "./chat-model.ts";
+import { findChatPane, type TmuxRun } from "./chat-panes.ts";
 
 useChatBenchHooks();
 
@@ -104,6 +105,47 @@ describe.skipIf(!hasTmux).sequential("a pane that a chat takes over", { timeout:
     await expect(r.create("op-3")).rejects.toMatchObject({
       message: `Pane ${r.pane} is a chat already.`,
     });
+  });
+
+  it.each(["here", "right", "window"] as const)(
+    "leaves nothing of a chat that a hook of the user stops (%s)",
+    async (placement) => {
+      const r = await rig();
+      const panes = () => r.b.run(["list-panes", "-a", "-F", "#{pane_id}"]);
+      const before = panes();
+      // It fails every command of ours that sets a mark.
+      r.b.run(["set-hook", "-g", "after-set-option", "select-pane -t %999"]);
+      const create = (operationId: string) =>
+        r.runtime.create({
+          operationId,
+          intent: { target: { pane: r.pane }, harness: "custom", placement },
+        });
+      await expect(create("op-1")).rejects.toMatchObject({ code: "pane_creation_failed" });
+      expect(panes()).toBe(before);
+      expect(r.b.run(["show-options", "-pqv", "-t", r.pane, "@tmux_ide_chat"]).trim()).toBe("");
+      expect(r.runtime.service.list()).toEqual([]);
+      r.b.run(["set-hook", "-gu", "after-set-option"]);
+      await waitForIdleShell(r.b, r.pane);
+      await expect(create("op-2")).resolves.toMatchObject({
+        session: expect.any(String) as string,
+      });
+    },
+  );
+
+  it("isn't a pane that only has the chat's id in its command", async () => {
+    const { b } = await rig();
+    const chatId = "chat_AbCdEf012_-9" as ChatId;
+    const command = ["/usr/bin/node", "/opt/tmux-ide/bin/cli.js", "chat", chatId];
+    const chat = { chatId, harness: "custom" as const, command };
+    const start = (...args: string[]) =>
+      b.run(["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", `${b.target.session}:`, ...args]);
+    const sleep = ["/bin/sh", "-c", "sleep 600"];
+    start(...sleep, "chat", chatId);
+    start(...sleep, "/opt/tmux-ide/bin/cli.js", "chat", chatId, "and more");
+    start(`sleep 600 # cli.js chat ${chatId}`);
+    expect(await findChatPane(b.tmux, chat)).toBeNull();
+    const pane = start(...sleep, "/opt/tmux-ide/bin/cli.js", "chat", chatId).trim();
+    expect(await findChatPane(b.tmux, chat)).toMatchObject({ pane });
   });
 
   it("can be asked for again after a refusal", async () => {

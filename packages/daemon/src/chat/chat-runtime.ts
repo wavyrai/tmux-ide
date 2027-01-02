@@ -356,6 +356,8 @@ export class ChatRuntime implements ChatPaneBackend {
   /** Ends what waits for tmux when the daemon stops. */
   private readonly lifetime = new AbortController();
   private readonly unsettled = new Set<UnsettledChat>();
+  /** What is made for the requests that waited together for a chat that never came, by intent. */
+  private readonly madeAgain = new Map<string, Promise<WorkspaceChatCreateResult>>();
   /** The panes that a chat is about to take over. */
   private readonly beingTaken = new Set<string>();
   private readonly operations = new Map<
@@ -599,6 +601,7 @@ export class ChatRuntime implements ChatPaneBackend {
       findChatPane((args) => server.run(args, this.lifetime.signal), {
         chatId: session.chatId,
         harness: request.harness,
+        command: placeholderCommand(this.options.cli, session.chatId),
         ...(request.semanticPaneId !== undefined && { semanticPaneId: request.semanticPaneId }),
       });
     let pane = await look();
@@ -682,6 +685,9 @@ export class ChatRuntime implements ChatPaneBackend {
     origin: ChatOrigin,
     unsettled: readonly UnsettledChat[],
   ): Promise<WorkspaceChatCreateResult> {
+    // One server for the whole request: its pane ids mean nothing on another.
+    const server = this.server.current;
+    if (server === null) throw new ChatPaneCreateError("bad_request", NO_SERVER);
     for (const chat of unsettled) {
       let found: CreateChatPaneResult | null;
       try {
@@ -691,17 +697,25 @@ export class ChatRuntime implements ChatPaneBackend {
       }
       if (found?.ok) return createdChat(found, chat.request);
     }
-    return this.createForIntent(intent, origin);
+    if (unsettled.length === 0) return this.createForIntent(server, intent, origin);
+    this.assertOn(server);
+    // tmux never made it. All that waited for that chat get the same new one.
+    let again = this.madeAgain.get(origin.intent);
+    if (again === undefined) {
+      again = this.createForIntent(server, intent, origin).finally(() =>
+        this.madeAgain.delete(origin.intent),
+      );
+      this.madeAgain.set(origin.intent, again);
+    }
+    return again;
   }
 
   private async createForIntent(
+    server: ChatTmuxServer,
     intent: WorkspaceChatCreateArguments,
     origin: ChatOrigin,
   ): Promise<WorkspaceChatCreateResult> {
     const { target } = intent;
-    // One server for the whole request: its pane ids mean nothing on another.
-    const server = this.server.current;
-    if (server === null) throw new ChatPaneCreateError("bad_request", NO_SERVER);
     let workspace: { readonly sessionName: string; readonly projectDir: string } | null = null;
     let targetPane: string;
     if ("pane" in target) {
@@ -923,11 +937,11 @@ export class ChatRuntime implements ChatPaneBackend {
     const busy = { busy: foreground || "a program" };
     let configured = "";
     try {
-      configured = basename(
-        (await server.run(["show-options", "-gqv", "default-shell"], this.lifetime.signal)).trim(),
-      );
-    } catch {
-      configured = "";
+      const asked = ["show-options", "-gqv", "default-shell"];
+      configured = basename((await this.ask(server, asked, "There is no default shell.")).trim());
+    } catch (error) {
+      // Without an answer nobody knows whether the pane is idle.
+      if ((error as ChatPaneCreateError).code === "workspace_unavailable") throw error;
     }
     const isShell = (command: string): boolean => {
       const name = command.replace(/^-/u, "");

@@ -329,18 +329,21 @@ describe("the chat runtime's tmux server", () => {
       expect(b.service.list()).toEqual([]);
     });
 
-    it("and says so when tmux falls silent", async () => {
-      let looks = 0;
-      const b = await shellPane({ workDone: () => ((looks += 1), "a") });
-      b.server.instead = (args) =>
-        args[0] === "display-message" && looks === 2
-          ? Promise.reject(Object.assign(new TmuxReadStopped("late"), { stdout: "", stderr: "" }))
-          : null;
-      await expect(b.runtime.create(here)).rejects.toMatchObject({
-        code: "workspace_unavailable",
-        message: expect.stringContaining("no chat was started") as string,
-      });
-    });
+    it.each(["display-message", "show-options"])(
+      "and says so when tmux falls silent at %s",
+      async (at) => {
+        let looks = 0;
+        const b = await shellPane({ workDone: () => ((looks += 1), "a") });
+        b.server.instead = (args) =>
+          args[0] === at && looks === 2
+            ? Promise.reject(Object.assign(new TmuxReadStopped("late"), { stdout: "", stderr: "" }))
+            : null;
+        await expect(b.runtime.create(here)).rejects.toMatchObject({
+          code: "workspace_unavailable",
+          message: expect.stringContaining("no chat was started") as string,
+        });
+      },
+    );
 
     it.each([
       ["the last look before the agent", 5, 0],
@@ -495,6 +498,27 @@ describe("a tmux that does not answer about a chat (#1238)", () => {
     expect(u.service.list().map(({ chatId }) => chatId)).toEqual([made.chatId]);
   });
 
+  it("makes one chat for all that waited for one that never came", async () => {
+    const u = await unsettled();
+    u.find("-\n");
+    const before = u.server.instead;
+    u.server.instead = (args) => (startsPlaceholder(args) ? null : before(args));
+    u.server.calls.length = 0;
+    const made = await Promise.all(["op-1", "op-2", "op-3"].map((id) => u.create(id)));
+    expect(u.server.started()).toBe(1);
+    expect(new Set(made.map(({ chatId }) => chatId)).size).toBe(1);
+    expect(u.service.list()).toHaveLength(1);
+    // The next one waited for nothing: that is one more.
+    await u.create("op-4");
+    expect(u.server.started()).toBe(2);
+    // And the next time that one never comes, there is a new one again.
+    const answering = u.server.instead;
+    u.server.instead = before;
+    await expect(u.create("op-5")).rejects.toMatchObject(UNKNOWN);
+    u.server.instead = answering;
+    expect((await u.create("op-5")).chatId).not.toBe(made[0]!.chatId);
+  });
+
   it("finds a pane that tmux makes just after the first list", async () => {
     const u = await unsettled();
     u.find("-\n");
@@ -597,9 +621,17 @@ describe("a tmux that does not answer about a chat (#1238)", () => {
     const next = fakeServer("2:200");
     u.find("%7\n");
     const before = u.server.instead;
-    u.server.instead = (args) =>
-      looksForPane(args) ? u.runtime.useServer(next.tmux).then(() => before(args)!) : before(args);
-    await expect(u.create("op-2")).resolves.not.toMatchObject({ chatId: u.chatId });
+    u.server.instead = (args) => {
+      if (looksForPane(args)) return u.runtime.useServer(next.tmux).then(() => before(args)!);
+      // The last answer of the old one.
+      if (args[0] === "if-shell") u.server.alive = false;
+      return before(args);
+    };
+    await expect(u.create("op-2")).rejects.toMatchObject({
+      message: "The tmux server was replaced while the chat started.",
+    });
+    // The pane that was asked for is on the old one. This one only told its chats.
+    expect(next.writes()).toEqual([]);
     expect(u.runtime.panes.trackedPane(u.chatId)).toBeUndefined();
     expect(u.service.get(u.chatId)).toBeNull();
   });

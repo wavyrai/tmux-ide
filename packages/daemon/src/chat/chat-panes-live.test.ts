@@ -24,8 +24,8 @@ const SECOND = "chat_ZyXwVu987_-1" as ChatId;
 const placeholder = (chatId: ChatId) => [
   process.execPath,
   "-e",
-  "console.log(`placeholder ${process.argv[1]} ${process.env.S3_MARK}:${process.pid}`); setInterval(() => {}, 1e6)",
-  chatId,
+  "console.log(`placeholder ${process.argv[3]} ${process.env.S3_MARK}:${process.pid}`); setInterval(() => {}, 1e6)",
+  ...["cli.js", "chat", chatId],
 ];
 
 interface Server {
@@ -130,7 +130,7 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
   it("keeps the pane of a placeholder that exits at once, and the watcher respawns it", async () => {
     await withServer(async (server) => {
       // Exits before a second tmux command could set remain-on-exit on its pane.
-      const quick = ["/bin/sh", "-c", "exit 3", CHAT];
+      const quick = ["/bin/sh", "-c", "exit 3", "cli.js", "chat", CHAT];
       for (let attempt = 0; attempt < 5; attempt += 1) {
         const created = await createChatPane({
           run: server.tmux,

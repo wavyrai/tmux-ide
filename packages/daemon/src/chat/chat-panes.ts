@@ -1,4 +1,4 @@
-import { isAbsolute } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import { IdeError } from "../lib/errors.ts";
 import type { ChatId, HarnessId } from "./chat-model.ts";
 import { formatChatOption, parseChatOption } from "../terminal/protocol/chat-option.ts";
@@ -145,8 +145,16 @@ function stampArgs(pane: string | null, chatId: ChatId, harness: HarnessId): str
 /** Without a pane: the one that the command before it made. */
 const at = (pane: string | null): string[] => (pane === null ? [] : ["-t", pane]);
 
-/** tmux's own answer to whether a pane was started as the placeholder of this chat. */
-const runsChat = (chatId: ChatId): string => `#{m:*${chatId}*,#{pane_start_command}}`;
+/**
+ * tmux's own answer to whether a pane was started as the placeholder of a chat:
+ * with the CLI, and the chat's id as its last word. A person's command can have
+ * that id in it too. A name that means something in a pattern isn't compared.
+ */
+function runsChat(command: readonly string[]): string {
+  const entry = basename(command.at(-3) ?? "");
+  const cli = /^[\w.+-]+$/u.test(entry) ? `*${entry}*` : "*";
+  return `#{m:${cli} ${command.slice(-2).join(" ")},#{pane_start_command}}`;
+}
 
 /** Everything that makes a pane with a placeholder in it the pane of its chat. */
 function markArgs(pane: string | null, chat: MarkedChat): string[] {
@@ -161,7 +169,7 @@ function markArgs(pane: string | null, chat: MarkedChat): string[] {
     "chat #{session_id} #{window_id} #{pane_id} #{?pane_dead,dead,#{pane_pid}}",
   ];
 }
-type MarkedChat = Pick<CreateChatPaneOptions, "chatId" | "harness" | "semanticPaneId">;
+type MarkedChat = Pick<CreateChatPaneOptions, "chatId" | "harness" | "semanticPaneId" | "command">;
 
 function markedPane(output: string): ChatPaneResult | null {
   const match = /^chat (\$\d+) (@\d+) (%\d+) (\S*)$/mu.exec(output);
@@ -183,7 +191,7 @@ const PANE_CHANGED = "chat-pane-changed";
  * pane was made; {@link findChatPane} then tells it later.
  */
 export async function createChatPane(options: CreateChatPaneOptions): Promise<ChatPaneResult> {
-  const { run, chatId, target } = options;
+  const { run, target } = options;
   const size = options.size ?? 50;
   if (!Number.isInteger(size) || size < 1 || size > 99)
     throw new IdeError("A chat pane's size is a percentage from 1 to 99.", {
@@ -214,7 +222,8 @@ export async function createChatPane(options: CreateChatPaneOptions): Promise<Ch
   // A hook of the user can fail or get in between once the pane is there.
   const found = await findChatPane(run, options);
   if (found) return found;
-  if ("inPlace" in target) await giveBack(run, target.pane, chatId, options.cwd);
+  if ("inPlace" in target) await giveBack(run, target.pane, options);
+  else await closePane(run, options.command);
   throw (
     failure ??
     new IdeError("tmux did not start the chat placeholder.", { code: "CHAT_PANE_CREATE_FAILED" })
@@ -241,7 +250,7 @@ function newPaneArgs(
   // Only the new pane runs this chat: another one is never marked.
   return [
     ...[...made, ...launch, ";"],
-    ...["if-shell", "-F", runsChat(options.chatId), tmuxCommandLine(markArgs(null, options))],
+    ...["if-shell", "-F", runsChat(options.command), tmuxCommandLine(markArgs(null, options))],
   ];
 }
 
@@ -272,6 +281,13 @@ function takeOverArgs(
   ];
 }
 
+/** Lists the pane that runs a chat's placeholder by its id, and every other one as `-`. */
+const listRunning = (command: readonly string[]): string[] => [
+  ...["list-panes", "-a", "-F", `#{?${runsChat(command)},#{pane_id},-}`],
+];
+const paneIn = (listing: string): string | undefined =>
+  listing.split("\n").find((line) => PANE_ID.test(line));
+
 /**
  * The pane that runs a chat's placeholder, marked as its pane, or null when no
  * pane does. Rejects with {@link TmuxOutcomeUnknownError} without an answer.
@@ -286,15 +302,14 @@ export async function findChatPane(run: TmuxRun, chat: MarkedChat): Promise<Chat
       return null;
     }
   };
-  const format = `#{?${runsChat(chat.chatId)},#{pane_id},-}`;
-  const listing = await ask(["list-panes", "-a", "-F", format]);
+  const listing = await ask(listRunning(chat.command));
   // No pane at all is no answer to which one it is.
   if (!listing?.trim()) throw chatUnknown(new Error("it listed no pane at all"));
-  const pane = listing.split("\n").find((line) => PANE_ID.test(line));
+  const pane = paneIn(listing);
   if (pane === undefined) return null;
   const marks = tmuxCommandLine(markArgs(pane, chat));
   return markedPane(
-    (await ask(["if-shell", "-F", "-t", pane, runsChat(chat.chatId), marks])) ?? "",
+    (await ask(["if-shell", "-F", "-t", pane, runsChat(chat.command), marks])) ?? "",
   );
 }
 
@@ -304,17 +319,38 @@ export async function findChatPane(run: TmuxRun, chat: MarkedChat): Promise<Chat
  * process still runs, because the respawn never happened, is left as it is.
  * The shell is named, so tmux never reruns the placeholder (#922 review N3).
  */
-async function giveBack(run: TmuxRun, pane: string, chatId: ChatId, cwd: string): Promise<void> {
+async function giveBack(
+  run: TmuxRun,
+  pane: string,
+  { command, cwd }: CreateChatPaneOptions,
+): Promise<void> {
   try {
     const shell = (await run(["show-options", "-gqv", "default-shell"])).trim() || "/bin/sh";
-    const own = ["set-option", "-p", "-u", "-t", pane, "remain-on-exit"];
+    const unset = ["set-option", "-p", "-u", "-t", pane];
+    const own = [...unset, "remain-on-exit"];
+    const shellAgain = ["respawn-pane", "-k", "-t", pane, "-c", cwd, shell];
     await run([
-      ...["if-shell", "-F", "-t", pane, `#{||:#{pane_dead},${runsChat(chatId)}}`],
-      tmuxCommandLine([...own, ";", "respawn-pane", "-k", "-t", pane, "-c", cwd, shell]),
+      ...["if-shell", "-F", "-t", pane, `#{||:#{pane_dead},${runsChat(command)}}`],
+      // No chat any more: another one can take the pane.
+      tmuxCommandLine([...own, ";", ...unset, CHAT_PANE_OPTION, ";", ...shellAgain]),
       tmuxCommandLine(own),
     ]);
   } catch {
     // The pane is gone; nothing to give back.
+  }
+}
+
+/**
+ * After a new pane that failed, as when a hook of the user failed: tmux can have
+ * made it all the same, and its placeholder would wait for a chat that is gone.
+ */
+async function closePane(run: TmuxRun, command: readonly string[]): Promise<void> {
+  try {
+    const pane = paneIn(await run(listRunning(command)));
+    if (pane === undefined) return;
+    await run(["if-shell", "-F", "-t", pane, runsChat(command), `kill-pane -t ${pane}`]);
+  } catch {
+    // Nobody can close it now.
   }
 }
 
