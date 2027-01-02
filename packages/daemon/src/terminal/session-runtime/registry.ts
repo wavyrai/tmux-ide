@@ -1,5 +1,6 @@
 import type { HistoryAnchorRequest, HistoryAnchorResult } from "@tmux-ide/contracts";
 import { StockCaptureTabUnavailableError } from "./stock-capture-fidelity.ts";
+import { authorizeNow } from "../../lib/authorize-now.ts";
 import type { OwnedNativePlanCompletion } from "../../lib/owned-native-interaction-bindings.ts";
 import type {
   NativeBackingIdentity,
@@ -1130,8 +1131,8 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
       authenticatedSourceSemanticPaneId,
       authorizeBeforeEffect: requiresGeometry
         ? () => {
-            authorizeBeforeEffect?.();
-            authorizeGeometry!();
+            if (authorizeBeforeEffect) authorizeNow(authorizeBeforeEffect);
+            authorizeNow(authorizeGeometry!);
           }
         : authorizeBeforeEffect,
     });

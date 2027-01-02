@@ -9,6 +9,7 @@ import {
   createNativeSplitReadiness,
   createStockSplitProbe,
 } from "./native-split-capability.ts";
+import { authorizeNow } from "./authorize-now.ts";
 import { executeCanonicalSplitMutation } from "./canonical-split-mutation.ts";
 import { createGuardedNativeSplitResize } from "./guarded-native-split-resize.ts";
 import { readTmuxVersion } from "@tmux-ide/tmux-bridge";
@@ -403,7 +404,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
             () => {
               assertOpen();
               if (!authorizeBeforeEffect) throw new Error("Missing execution authorization");
-              authorizeBeforeEffect();
+              authorizeNow(authorizeBeforeEffect);
             },
           );
         if (intent.verb === "workspace.pane.read")

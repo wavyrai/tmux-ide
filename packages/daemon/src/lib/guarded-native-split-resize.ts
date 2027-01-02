@@ -5,6 +5,7 @@ import {
   type NativeSplitResizeRequest,
   type NativeSplitResizeResult,
 } from "../terminal/protocol/native-split-resize.ts";
+import { authorizeNow } from "./authorize-now.ts";
 import type { OwnerInteractionObservation } from "./owner-interaction-observation.ts";
 import {
   nativeOperationWrapperArgs,
@@ -115,7 +116,7 @@ export function createGuardedNativeSplitResize(options: {
       ];
       try {
         if (!supported()) throw new Error("Native owner retired");
-        captured.authorizeBeforeEffect();
+        authorizeNow(captured.authorizeBeforeEffect);
       } catch {
         authorityRetired = true;
         throw new Error("Split resize authority retired");

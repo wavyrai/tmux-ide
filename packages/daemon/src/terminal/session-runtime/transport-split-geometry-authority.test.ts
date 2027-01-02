@@ -155,3 +155,25 @@ it("checks a separately supplied geometry authorizer after owner preparation", a
     await r.registry.dispose();
   }
 });
+
+it("refuses a geometry authorizer that gives back a promise", async () => {
+  const r = setup();
+  const consumer = r.registry.connect("alpha", "web", "client:direct");
+  const lease = consumer.acquireController();
+  const handle = r.registry.createExecutionHandle(
+    consumer,
+    lease,
+    ["pane.a"],
+    () => {},
+    async () => {},
+  );
+  try {
+    await expect(
+      r.registry.submitAuthenticatedIntent(handle, randomUUID(), intent),
+    ).rejects.toMatchObject({ cause: { message: expect.stringContaining("answer at once") } });
+    expect(r.entered).not.toHaveBeenCalled();
+  } finally {
+    r.finish();
+    await r.registry.dispose();
+  }
+});
