@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest step9 live 3 times", ref: ba8b1a8c4f727986297f833e8182ccde1816ea9d, files: "src/chat/chat-runtime-scope-live.test.ts src/lib/__tests__/odd-session-names-actions-live.test.ts src/lib/__tests__/sent-text-semicolon-live.test.ts src/lib/__tests__/workspace-multiplexer-verbs-live.test.ts src/lib/pane-actions-live.test.ts src/lib/silent-tmux-live.test.ts src/lib/terminal-attachment-frozen-live.test.ts src/terminal/session-runtime/semantic-mutation-rename-live.test.ts src/lib/embedded-tmux-server-owners-live.test.ts" }
-          - { name: "rest step9 normal config 3 times", ref: ba8b1a8c4f727986297f833e8182ccde1816ea9d, files: "src/architecture/blocking-tmux.test.ts src/architecture/tmux-starts.test.ts src/chat/chat-runtime-server.test.ts src/chat/chat-runtime.test.ts src/lib/catalog-fleet-fence.test.ts src/lib/embedded-tmux-server-owners.test.ts src/lib/process-work.test.ts src/lib/refused-socket-lsof.test.ts src/lib/run-program.test.ts src/lib/session-creation-server.test.ts src/lib/tmux-start.test.ts src/lib/workspace-multiplexer-verbs.test.ts src/restore-marks.test.ts src/terminal/session-runtime/semantic-mutation-route-cutover.live.test.ts src/terminal/__tests__/pty-tmux-attachment-launcher.test.ts src/__tests__/live-parts.test.ts" }
+          - { name: "rest archive2 live 3 times", ref: 49973c5e7b5c7e95d9c67516ea224491c1d1b497, files: "src/lib/pane-archive-live.test.ts" }
+          - { name: "rest archive2 normal config 3 times", ref: 49973c5e7b5c7e95d9c67516ea224491c1d1b497, files: "src/lib/pane-archive.test.ts src/lib/archive-file.test.ts src/architecture/tmux-starts.test.ts src/architecture/tmux-exact-targets.test.ts" }
     steps:
       - uses: actions/checkout@v4
         with:
