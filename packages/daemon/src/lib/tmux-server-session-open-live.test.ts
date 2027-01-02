@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { createNativeTmuxServerOwner, type NativeTmuxServerOwner } from "./tmux-server-owner.ts";
 import { createNativeTmuxSessionOpener } from "./tmux-server-session-open.ts";
 import { ownSessionName } from "./workspace-session-names.ts";
@@ -319,6 +319,37 @@ describe.skipIf(!hasTmux).sequential("scoped ordinary session admission", () => 
       before + 1,
     );
   }, 15000);
+  it("makes no pane in a session that took the name after it was selected", async () => {
+    run(["new-session", "-d", "-s", "taken", "exec sleep 300"]);
+    const selected = (await owner.catalog()).find((entry) => entry.sessionName === "taken")!;
+    const { workspaceName } = await owner.openSession(selected.liveSessionId);
+    const get = owner.workspaceRegistry.get.bind(owner.workspaceRegistry);
+    let asked = 0;
+    const replaced = vi.spyOn(owner.workspaceRegistry, "get").mockImplementation((name) => {
+      // Once the session was selected, as its pane is made.
+      const byPane = new Error().stack!.includes("workspace-pane-creation");
+      if (name === workspaceName && byPane && (asked += 1) === 1) {
+        run(["rename-session", "-t", "=taken", "first"]);
+        run(["new-session", "-d", "-s", "taken", "exec sleep 300"]);
+      }
+      return get(name);
+    });
+    try {
+      await expect(
+        owner.createSessionPane(selected.liveSessionId, {
+          operationId: randomUUID(),
+          expectedDaemonInstanceId: owner.generation,
+          intent: { workspaceName, kind: "terminal", placement: { kind: "window" } },
+        }),
+      ).rejects.toThrow();
+      expect(asked).toBe(1);
+    } finally {
+      replaced.mockRestore();
+    }
+    for (const session of ["taken", "first"])
+      expect(run(["list-panes", "-s", "-t", `=${session}:`, "-F", "x"])).toBe("x");
+    for (const session of ["taken", "first"]) run(["kill-session", "-t", `=${session}`]);
+  }, 20000);
   it("creates a session on the explicit online owner with replay and no chrome process", async () => {
     run(["set-environment", "-g", "SHELL", "/bin/sh"]);
     const operationId = randomUUID();
