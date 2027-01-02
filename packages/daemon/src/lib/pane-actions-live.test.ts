@@ -123,12 +123,11 @@ describe.skipIf(!executable).sequential("actions on panes, live tmux", () => {
       captureInteractionContext: testInteractionContext,
       ...testSessionKeys,
       resolveSession: () => registry.get("work")?.sessionName ?? null,
-      execute: (operationId, intent, timing, _execution, authorize, signal) =>
-        multiplexer.mutate(
-          { operationId, expectedDaemonInstanceId: generation, intent } as never,
-          timing,
-          { authorize, signal },
-        ),
+      execute: (operationId, intent, _timing, _execution, authorize, signal) =>
+        multiplexer.mutate({ operationId, expectedDaemonInstanceId: generation, intent } as never, {
+          authorize,
+          signal,
+        }),
       publishReceipt: (input) => ({ type: "interaction.receipt", sequence: 1, ...input }) as never,
     });
     cleanups.push(async () => {

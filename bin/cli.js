@@ -34994,14 +34994,6 @@ var init_window_link_authority = __esm({
 
 // packages/daemon/src/lib/workspace-multiplexer-verbs.ts
 import { realpathSync as realpathSync19, statSync as statSync15 } from "node:fs";
-function boundedCacheIdentity(value2) {
-  if (value2.length === 0 || value2.length > 256) return false;
-  for (const character of value2) {
-    const codePoint = character.codePointAt(0);
-    if (codePoint < 32 || codePoint === 127) return false;
-  }
-  return true;
-}
 function parseMultiplexerPaneRows(output) {
   if (output === "") return [];
   const rows = [];
@@ -35113,21 +35105,17 @@ function answeredOutput(failure4) {
   const { stdout } = failure4;
   return typeof stdout === "string" ? stdout : "";
 }
-function tmuxFormatLiteral2(value2) {
-  return value2.replaceAll("#", "##");
-}
 function canonicalProjectDir2(path) {
   const canonical = realpathSync19(path);
   if (!statSync15(canonical).isDirectory()) throw new Error("project root is not a directory");
   return canonical;
 }
-var CREATION_OPTION2, SEMANTIC_PANE_OPTION2, SEMANTIC_WINDOW_OPTION, DISPLAY_TITLE_OPTION, DISPLAY_NAME_SOURCE_OPTION, ERROR_MESSAGES2, WorkspaceMultiplexerError, PANE_FIELDS, RUNTIME_PANE2, RUNTIME_WINDOW, hasOtherWindow, readBack, taggedLines, manualTitleCommands, tmuxAnswered, DEFAULT_IO2, MAX_CACHED_SESSIONS, WorkspaceMultiplexerAuthority;
+var CREATION_OPTION2, SEMANTIC_PANE_OPTION2, SEMANTIC_WINDOW_OPTION, DISPLAY_TITLE_OPTION, DISPLAY_NAME_SOURCE_OPTION, ERROR_MESSAGES2, WorkspaceMultiplexerError, PANE_FIELDS, RUNTIME_PANE2, RUNTIME_WINDOW, hasOtherWindow, readBack, taggedLines, manualTitleCommands, tmuxAnswered, DEFAULT_IO2, WorkspaceMultiplexerAuthority;
 var init_workspace_multiplexer_verbs = __esm({
   "packages/daemon/src/lib/workspace-multiplexer-verbs.ts"() {
     "use strict";
     init_discovery();
     init_src2();
-    init_session_target();
     init_pane_send_text();
     init_pane_no_input();
     init_pane_tmux();
@@ -35206,24 +35194,20 @@ var init_workspace_multiplexer_verbs = __esm({
     DEFAULT_IO2 = {
       canonicalProjectDir: canonicalProjectDir2
     };
-    MAX_CACHED_SESSIONS = 512;
     WorkspaceMultiplexerAuthority = class {
       #daemonInstanceId;
       #registry;
       #io;
-      #paneIdentityCache = /* @__PURE__ */ new Map();
       #stopped = new AbortController();
       #disposed = false;
       constructor(options) {
         this.#daemonInstanceId = options.daemonInstanceId;
         this.#registry = options.registry ?? getDefaultWorkspaceRegistry();
         const authority2 = () => options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority();
-        const { runTmux: runTmux2, paneTmux } = options.io ?? {};
-        const ownRun = runTmux2 ? null : createPinnedWorkspaceTmuxAsyncRunner(authority2());
+        const { runTmux: runTmux2, paneTmux, ...io } = options.io ?? {};
         this.#io = {
           ...DEFAULT_IO2,
-          ...options.io,
-          runTmux: runTmux2 ?? ((args, output) => ownRun(args, void 0, output)),
+          ...io,
           paneTmux: paneTmux ?? createPaneTmux({
             // A given runner decides the server: never go to another one beside it.
             run: runTmux2 ? async (args, _signal, output) => runTmux2(args, output) : createPinnedWorkspaceTmuxAsyncRunner(authority2()),
@@ -35240,8 +35224,8 @@ var init_workspace_multiplexer_verbs = __esm({
        * one tmux command, so a person's own tmux commands can't come in between.
        * An effect without an answer is `mutation_unverified` and is not repeated.
        */
-      mutate(raw, timing, control = {}) {
-        return this.#mutate(raw, timing, control);
+      mutate(raw, control = {}) {
+        return this.#mutate(raw, control);
       }
       /** Retained control transport; owned by the same serialized semantic lane. */
       async mutateResize(raw, transport) {
@@ -35437,74 +35421,7 @@ var init_workspace_multiplexer_verbs = __esm({
       dispose() {
         this.#disposed = true;
         this.#stopped.abort();
-        this.#paneIdentityCache.clear();
         return Promise.resolve();
-      }
-      /**
-       * Adopt one complete, generation-owned inventory projection. Selection never
-       * performs discovery itself: a missing candidate is a pre-effect refusal.
-       */
-      adoptPaneInventory(rows) {
-        if (this.#disposed) return;
-        const bySession = /* @__PURE__ */ new Map();
-        for (const row of rows) {
-          const current = bySession.get(row.sessionName);
-          if (current) current.push(row);
-          else bySession.set(row.sessionName, [row]);
-        }
-        this.#paneIdentityCache.clear();
-        for (const [sessionName, sessionRows] of bySession) {
-          const identities = /* @__PURE__ */ new Map();
-          const ambiguous = /* @__PURE__ */ new Set();
-          for (const row of sessionRows) {
-            if (row.semanticPaneId === null) continue;
-            if (identities.has(row.semanticPaneId)) {
-              identities.delete(row.semanticPaneId);
-              ambiguous.add(row.semanticPaneId);
-            } else if (!ambiguous.has(row.semanticPaneId)) {
-              identities.set(
-                row.semanticPaneId,
-                Object.freeze({ paneId: row.runtimePaneId, windowId: row.windowId })
-              );
-            }
-          }
-          this.#setPaneIdentities(sessionName, identities);
-        }
-      }
-      /**
-       * Replace one exact session's generation-owned inventory without evicting
-       * unrelated sessions. Trusted retained-mirror projections use this path;
-       * malformed or ambiguous projections invalidate only the target session.
-       */
-      adoptSessionPaneInventory(sessionName, rows) {
-        if (this.#disposed || !boundedCacheIdentity(sessionName)) return false;
-        const refuse = () => {
-          this.#paneIdentityCache.delete(sessionName);
-          return false;
-        };
-        if (rows.length === 0 || rows.length > 512) return refuse();
-        const identities = /* @__PURE__ */ new Map();
-        const runtimePaneIds = /* @__PURE__ */ new Set();
-        for (const row of rows) {
-          if (row.sessionName !== sessionName || typeof row.semanticPaneId !== "string" || !boundedCacheIdentity(row.semanticPaneId) || !/^%(0|[1-9][0-9]*)$/u.test(row.runtimePaneId) || !/^@(0|[1-9][0-9]*)$/u.test(row.windowId) || identities.has(row.semanticPaneId) || runtimePaneIds.has(row.runtimePaneId))
-            return refuse();
-          identities.set(
-            row.semanticPaneId,
-            Object.freeze({ paneId: row.runtimePaneId, windowId: row.windowId })
-          );
-          runtimePaneIds.add(row.runtimePaneId);
-        }
-        this.#setPaneIdentities(sessionName, identities);
-        return true;
-      }
-      #setPaneIdentities(sessionName, identities) {
-        this.#paneIdentityCache.delete(sessionName);
-        this.#paneIdentityCache.set(sessionName, identities);
-        while (this.#paneIdentityCache.size > MAX_CACHED_SESSIONS) {
-          const oldest = this.#paneIdentityCache.keys().next().value;
-          if (typeof oldest !== "string") break;
-          this.#paneIdentityCache.delete(oldest);
-        }
       }
       #request(raw) {
         if (this.#disposed) {
@@ -35530,7 +35447,7 @@ var init_workspace_multiplexer_verbs = __esm({
         }
         return workspace;
       }
-      async #mutate(raw, timing, control) {
+      async #mutate(raw, control) {
         const request3 = this.#request(raw);
         const { operationId, intent } = request3;
         try {
@@ -35538,7 +35455,7 @@ var init_workspace_multiplexer_verbs = __esm({
             return await this.#killFleetSession(request3, intent.fleetTarget, control);
           const workspace = this.#workspace(request3);
           return WorkspaceMultiplexerMutationResultSchemaZ.parse(
-            await this.#perform(request3, workspace, timing, control)
+            await this.#perform(request3, workspace, control)
           );
         } catch (error) {
           if (error instanceof WorkspaceMultiplexerError) throw error;
@@ -35564,28 +35481,9 @@ var init_workspace_multiplexer_verbs = __esm({
             cause
           );
         }
-        return this.#adoptPanes(sessionName, output);
+        return parseMultiplexerPaneRows(output);
       }
-      #adoptPanes(sessionName, output) {
-        const rows = parseMultiplexerPaneRows(output);
-        const identities = /* @__PURE__ */ new Map();
-        const ambiguous = /* @__PURE__ */ new Set();
-        for (const row of rows) {
-          if (row.semanticPaneId === null) continue;
-          if (identities.has(row.semanticPaneId)) {
-            identities.delete(row.semanticPaneId);
-            ambiguous.add(row.semanticPaneId);
-          } else if (!ambiguous.has(row.semanticPaneId)) {
-            identities.set(
-              row.semanticPaneId,
-              Object.freeze({ paneId: row.paneId, windowId: row.windowId })
-            );
-          }
-        }
-        this.#setPaneIdentities(sessionName, identities);
-        return rows;
-      }
-      async #perform(request3, workspace, timing, control) {
+      async #perform(request3, workspace, control) {
         const intent = request3.intent;
         const sessionName = workspace.sessionName;
         const envelope = {
@@ -35595,9 +35493,11 @@ var init_workspace_multiplexer_verbs = __esm({
         };
         switch (intent.verb) {
           case "workspace.window.split.resize":
+          case "workspace.pane.resize":
             throw new WorkspaceMultiplexerError("workspace_unavailable");
           case "workspace.window.link.select":
           case "workspace.window.link.unlink":
+          case "workspace.pane.select":
             throw new WorkspaceMultiplexerError("workspace_unavailable", {
               reason: "window_link_authority_required"
             });
@@ -35619,14 +35519,10 @@ var init_workspace_multiplexer_verbs = __esm({
             return this.#rename(intent, workspace, envelope, control);
           case "workspace.pane.zoom.toggle":
             return this.#zoom(intent, sessionName, envelope, control);
-          case "workspace.pane.select":
-            return this.#select(intent, sessionName, envelope, timing);
           case "workspace.pane.send":
             throw new TypeError("Expected a synchronous verb");
           case "workspace.pane.swap":
             return this.#swap(intent, sessionName, envelope, control);
-          case "workspace.pane.resize":
-            return this.#resize(intent, sessionName, envelope);
         }
       }
       /** Run an effect on a pane that must still carry its semantic id. */
@@ -35918,7 +35814,6 @@ var init_workspace_multiplexer_verbs = __esm({
           if (!(error instanceof PaneCommandRefused) || error.reason !== "session-missing") throw error;
           existed = false;
         }
-        this.#paneIdentityCache.delete(sessionName);
         return {
           ...envelope,
           verb: "workspace.session.kill",
@@ -35944,9 +35839,6 @@ var init_workspace_multiplexer_verbs = __esm({
           }
           const name = await this.#renameSession(sessionName, intent.name, envelope, control);
           if (this.#registry.has(workspace.name)) this.#registry.renameSession(workspace.name, name);
-          const cached2 = this.#paneIdentityCache.get(sessionName);
-          this.#paneIdentityCache.delete(sessionName);
-          if (cached2) this.#paneIdentityCache.set(name, cached2);
           return {
             ...envelope,
             verb: "workspace.rename",
@@ -36110,105 +36002,6 @@ var init_workspace_multiplexer_verbs = __esm({
           outcome: "applied",
           semanticPaneId: intent.semanticPaneId,
           zoomed
-        };
-      }
-      async #select(intent, sessionName, envelope, timing) {
-        if (intent.windowLink)
-          throw new WorkspaceMultiplexerError("workspace_unavailable", {
-            reason: "window_link_authority_required"
-          });
-        const timed = async (operation, run2) => {
-          if (!timing) return await run2();
-          let startedAtMicros;
-          try {
-            startedAtMicros = timing.nowMicros();
-          } catch {
-            return await run2();
-          }
-          try {
-            return await run2();
-          } finally {
-            try {
-              timing.record(operation, startedAtMicros, timing.nowMicros());
-            } catch {
-            }
-          }
-        };
-        const cached2 = await timed(
-          "semantic-pane-inventory-lookup",
-          () => this.#paneIdentityCache.get(sessionName)?.get(intent.semanticPaneId)
-        );
-        const pane = await timed("semantic-pane-resolution", () => cached2);
-        if (!pane) {
-          throw new WorkspaceMultiplexerError("workspace_unavailable", {
-            operationId: envelope.operationId,
-            reason: "pane_inventory_not_ready"
-          });
-        }
-        const semanticMatchPaneIdsFormat = `#{W:#{P:#{?#{==:#{${SEMANTIC_PANE_OPTION2}},${tmuxFormatLiteral2(intent.semanticPaneId)}},#{pane_id},}}}`;
-        const precondition = [
-          pane.paneId,
-          pane.windowId,
-          intent.semanticPaneId,
-          // One matching pane expands to its cached native ID. Missing, duplicate,
-          // or remapped stamps cannot satisfy the in-server mutation guard.
-          pane.paneId
-        ].join("	");
-        const preconditionFormat = [
-          "#{pane_id}",
-          "#{window_id}",
-          `#{${SEMANTIC_PANE_OPTION2}}`,
-          semanticMatchPaneIdsFormat
-        ].join("	");
-        const selectCommand = `select-window -t ${pane.windowId} ; select-pane -t ${pane.paneId}`;
-        const observations = await timed(
-          "tmux-selection-effect-proof",
-          async () => this.#io.runTmux([
-            "display-message",
-            "-p",
-            "-t",
-            pane.paneId,
-            `${preconditionFormat}	#{?pane_active,1,0}	#{?window_active,1,0}`,
-            ";",
-            // Resolve once from an authoritative inventory, then keep the semantic
-            // stamp and both native IDs as an exact in-server precondition. A stale
-            // cache entry may observe, but it cannot mutate.
-            "if-shell",
-            "-F",
-            "-t",
-            pane.paneId,
-            `#{==:${preconditionFormat},${tmuxFormatLiteral2(precondition)}}`,
-            selectCommand,
-            "",
-            ";",
-            "display-message",
-            "-p",
-            "-t",
-            pane.paneId,
-            `${preconditionFormat}	#{?pane_active,1,0}	#{?window_active,1,0}`
-          ])
-        );
-        const [before = "", observed = ""] = observations.split("\n");
-        if (!before.startsWith(`${precondition}	`)) {
-          this.#paneIdentityCache.delete(sessionName);
-          throw new WorkspaceMultiplexerError("mutation_unverified", {
-            operationId: envelope.operationId,
-            reason: "pane_identity_changed_before_select"
-          });
-        }
-        const wasActive = before === `${precondition}	1	1`;
-        if (observed !== `${precondition}	1	1`) {
-          this.#paneIdentityCache.delete(sessionName);
-          throw new WorkspaceMultiplexerError("mutation_unverified", {
-            operationId: envelope.operationId,
-            reason: "pane_not_active"
-          });
-        }
-        return {
-          ...envelope,
-          verb: "workspace.pane.select",
-          outcome: wasActive ? "unchanged" : "applied",
-          semanticPaneId: intent.semanticPaneId
         };
       }
       // -------------------------------------------------------------------------
@@ -36412,13 +36205,6 @@ var init_workspace_multiplexer_verbs = __esm({
        * frame that arrives a moment later, which is the class of divergence this
        * whole view exists to remove.
        */
-      async #resize(intent, sessionName, envelope) {
-        const target2 = await exactTargetAsync(async (args) => this.#io.runTmux(args), sessionName);
-        const steps = this.#resizeSteps(intent, target2, envelope);
-        let next = steps.next();
-        while (!next.done) next = steps.next(await this.#io.runTmux(next.value));
-        return next.value;
-      }
       *#resizeSteps(intent, sessionTarget3, envelope) {
         const output = yield [
           "list-panes",
@@ -90866,7 +90652,6 @@ async function createNativeTmuxServerOwner(options) {
     registry: workspaceRegistry,
     tmuxAuthority: authority2,
     io: {
-      runTmux: (args, output) => fencedRunAsync(args, void 0, output),
       paneTmux,
       runAuthoredNative: createAuthoredNativeCommandRunner({
         environmentId: options.environmentId,
@@ -91010,7 +90795,6 @@ async function createNativeTmuxServerOwner(options) {
         }
         return multiplexer.mutate(
           { operationId, expectedDaemonInstanceId: generation, intent },
-          timing,
           { authorize: authorizeBeforeEffect, signal }
         );
       },
@@ -91065,7 +90849,6 @@ async function createNativeTmuxServerOwner(options) {
     nativeServerEpoch: () => observationSelector.nativeServerEpoch ?? null,
     resolveInteractionEndpoint: (workspaceName, semanticPaneId3) => interactionEvidence?.captureAuthoredEndpoint(workspaceName, semanticPaneId3) ?? null,
     onInventory: async (snapshot2, signal) => {
-      multiplexer.adoptPaneInventory(snapshot2.panes);
       interactionEvidence.adoptInventory(snapshot2.panes);
       await sourceDiscovery.prepare(
         snapshot2.panes.map((pane) => ({
@@ -91080,7 +90863,6 @@ async function createNativeTmuxServerOwner(options) {
       );
     },
     onSessionInventory: async (session, snapshot2, signal) => {
-      multiplexer.adoptSessionPaneInventory(session, snapshot2?.panes ?? []);
       interactionEvidence.adoptSessionInventory(session, snapshot2?.panes ?? []);
       if (snapshot2)
         await sourceDiscovery.prepare(
@@ -117090,7 +116872,6 @@ async function startEmbeddedDaemonGeneration(opts) {
       tmuxAuthority,
       ...initialTmuxProof ? {
         io: {
-          runTmux: (args, output) => fencedTmuxAsyncRunner(args, void 0, output),
           paneTmux,
           runAuthoredNative: async (request3) => authoredNativeRunner?.(request3) ?? null
         }
@@ -117280,7 +117061,6 @@ async function startEmbeddedDaemonGeneration(opts) {
         }
         return workspaceMultiplexer.mutate(
           { operationId, expectedDaemonInstanceId: instanceId, intent },
-          timing,
           { authorize: authorizeBeforeEffect, signal }
         );
       };
@@ -117465,7 +117245,6 @@ async function startEmbeddedDaemonGeneration(opts) {
         nativeServerEpoch: () => observationSelector?.nativeServerEpoch ?? null,
         resolveInteractionEndpoint: (workspaceName, semanticPaneId3) => interactionEvidence?.captureAuthoredEndpoint(workspaceName, semanticPaneId3) ?? null,
         onInventory: async (snapshot2, signal) => {
-          workspaceMultiplexer.adoptPaneInventory(snapshot2.panes);
           interactionEvidence?.adoptInventory(snapshot2.panes);
           await sourceDiscovery.prepare(
             snapshot2.panes.map((pane) => ({
@@ -117480,7 +117259,6 @@ async function startEmbeddedDaemonGeneration(opts) {
           );
         },
         onSessionInventory: async (sessionName2, snapshot2, signal) => {
-          workspaceMultiplexer.adoptSessionPaneInventory(sessionName2, snapshot2?.panes ?? []);
           interactionEvidence?.adoptSessionInventory(sessionName2, snapshot2?.panes ?? []);
           if (snapshot2)
             await sourceDiscovery.prepare(

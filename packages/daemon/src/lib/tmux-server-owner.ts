@@ -296,7 +296,6 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     registry: workspaceRegistry,
     tmuxAuthority: authority,
     io: {
-      runTmux: (args, output) => fencedRunAsync(args, undefined, output),
       paneTmux,
       runAuthoredNative: createAuthoredNativeCommandRunner({
         environmentId: options.environmentId,
@@ -449,7 +448,6 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
         }
         return multiplexer.mutate(
           { operationId, expectedDaemonInstanceId: generation, intent },
-          timing,
           { authorize: authorizeBeforeEffect, signal },
         );
       },
@@ -507,7 +505,6 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     resolveInteractionEndpoint: (workspaceName, semanticPaneId) =>
       interactionEvidence?.captureAuthoredEndpoint(workspaceName, semanticPaneId) ?? null,
     onInventory: async (snapshot, signal) => {
-      multiplexer.adoptPaneInventory(snapshot.panes);
       interactionEvidence.adoptInventory(snapshot.panes);
       await sourceDiscovery.prepare(
         snapshot.panes.map((pane) => ({
@@ -524,7 +521,6 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
       );
     },
     onSessionInventory: async (session, snapshot, signal) => {
-      multiplexer.adoptSessionPaneInventory(session, snapshot?.panes ?? []);
       interactionEvidence.adoptSessionInventory(session, snapshot?.panes ?? []);
       if (snapshot)
         await sourceDiscovery.prepare(

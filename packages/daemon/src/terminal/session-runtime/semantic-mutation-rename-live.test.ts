@@ -74,7 +74,7 @@ describe.skipIf(!executable).sequential("a renamed session, live tmux", () => {
           const request = { operationId, expectedDaemonInstanceId: generation, intent };
           return intent.verb === "workspace.pane.send"
             ? multiplexer.sendToPane(request as never, execution, { authorize, signal })
-            : multiplexer.mutate(request as never, undefined, { authorize, signal });
+            : multiplexer.mutate(request as never, { authorize, signal });
         },
         publishReceipt: (receipt) => {
           receipts.push(receipt);

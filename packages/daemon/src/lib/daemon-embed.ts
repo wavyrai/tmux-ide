@@ -1584,7 +1584,6 @@ async function startEmbeddedDaemonGeneration(
       ...(initialTmuxProof
         ? {
             io: {
-              runTmux: (args, output) => fencedTmuxAsyncRunner(args, undefined, output),
               paneTmux,
               runAuthoredNative: async (request) => authoredNativeRunner?.(request) ?? null,
             },
@@ -1751,7 +1750,7 @@ async function startEmbeddedDaemonGeneration(
       const executeRuntimeIntent = (
         operationId: string,
         intent: SessionRuntimeSemanticIntent,
-        timing?: Parameters<typeof workspaceMultiplexer.mutate>[1],
+        timing?: Parameters<typeof workspaceMultiplexer.mutateWindowLink>[2],
         execution?: AuthoredExecutionContext,
         authorizeBeforeEffect?: () => void,
         signal?: AbortSignal,
@@ -1811,7 +1810,6 @@ async function startEmbeddedDaemonGeneration(
         }
         return workspaceMultiplexer.mutate(
           { operationId, expectedDaemonInstanceId: instanceId, intent },
-          timing,
           { authorize: authorizeBeforeEffect, signal },
         );
       };
@@ -2028,7 +2026,6 @@ async function startEmbeddedDaemonGeneration(
         resolveInteractionEndpoint: (workspaceName, semanticPaneId) =>
           interactionEvidence?.captureAuthoredEndpoint(workspaceName, semanticPaneId) ?? null,
         onInventory: async (snapshot, signal) => {
-          workspaceMultiplexer.adoptPaneInventory(snapshot.panes);
           interactionEvidence?.adoptInventory(snapshot.panes);
           await sourceDiscovery.prepare(
             snapshot.panes.map((pane) => ({
@@ -2045,7 +2042,6 @@ async function startEmbeddedDaemonGeneration(
           );
         },
         onSessionInventory: async (sessionName, snapshot, signal) => {
-          workspaceMultiplexer.adoptSessionPaneInventory(sessionName, snapshot?.panes ?? []);
           interactionEvidence?.adoptSessionInventory(sessionName, snapshot?.panes ?? []);
           if (snapshot)
             await sourceDiscovery.prepare(
