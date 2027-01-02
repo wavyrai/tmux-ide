@@ -23,6 +23,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { systemRefusalProbe } from "../../../tmux-bridge/src/refused-socket.ts";
+import { endTestServer, testServer, type TestServer } from "../../test-support/end-server.ts";
 import { chooseUpgradeTmux } from "../../test-support/live-tmux.ts";
 import { serverAnswers } from "../lib/tmux-client-execution.ts";
 import { nativeCommands } from "../lib/tmux-server-features.ts";
@@ -30,6 +31,7 @@ import type { FleetSnapshot } from "../tui/chrome/snapshot.ts";
 import { createUpgradeIo, endScratchServer } from "./io.ts";
 import { layoutGeometry } from "./layout.ts";
 import { finishUpgrade } from "./run.ts";
+import { sendSignal } from "../../test-support/process-signal.ts";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const cliPath = join(root, "bin/cli.js");
@@ -130,8 +132,11 @@ beforeEach(() => {
   old("new-session", "-d", "-s", "notes", "-c", join(dir, "c"), "-n", "main");
 });
 
-afterEach(() => {
+/** Servers that a test pauses. They end first: the calls below can't reach one that is paused. */
+const paused: TestServer[] = [];
+afterEach(async () => {
   if (!ready) return;
+  for (const server of paused.splice(0)) await endTestServer(server);
   for (const at of [socket, join(dir, `tmux-${process.getuid!()}`, "default")])
     for (const binary of [bundled, stock])
       try {
@@ -146,7 +151,7 @@ afterEach(() => {
   // A job behind a prompt outlives its shell when that is dash.
   for (const line of processesAt(dir))
     try {
-      process.kill(Number.parseInt(line, 10));
+      sendSignal(Number.parseInt(line, 10), "SIGTERM");
     } catch {
       // Already gone.
     }
@@ -386,7 +391,7 @@ it.skipIf(!ready)(
       }).trim(),
     );
     // Asked only after the kill: a running server is remembered per socket path.
-    process.kill(pid, "SIGKILL");
+    sendSignal(pid, "SIGKILL");
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: COMMAND_MS });
     expect(existsSync(stale)).toBe(true);
     expect(serverAnswers(stale, bundled)).toBe(false);
@@ -659,9 +664,9 @@ it.skipIf(!ready)(
     const io = createUpgradeIo({ target: { socketPath: socket }, cliEntry: cliPath, json: true });
     const server = { ...io.identify(bundled)!, host: "h", features: "stock" as const };
     // It still runs: after its wait, that is no end.
-    process.kill(server.pid, "SIGSTOP");
+    sendSignal(server.pid, "SIGSTOP");
     expect(io.processEnded(server)).toBe(false);
-    process.kill(server.pid, "SIGCONT");
+    sendSignal(server.pid, "SIGCONT");
     io.kill(bundled, server);
     expect(io.serverGone(bundled, server)).toBe(true);
     expect(io.processEnded(server)).toBe(true);
@@ -854,8 +859,7 @@ it.skipIf(!ready)(
     const neighbour = start(`${at}2`);
     const reader = spawn("/bin/sh", ["-c", "sleep 600; :", at], { stdio: "ignore" });
     onTestFinished(() => {
-      for (const left of [pid, neighbour, reader.pid!])
-        if (runs(left)) process.kill(left, "SIGKILL");
+      for (const left of [pid, neighbour, reader.pid!]) if (runs(left)) sendSignal(left, "SIGKILL");
     });
     // As when a hangup ended the client that was starting it.
     rmSync(at);
@@ -1138,7 +1142,8 @@ it.skipIf(!ready)(
     const attach = `(${client}) >/dev/null 2>&1 & until ${list} | grep -q 'api 1'; do sleep .05; done`;
     const result = await finishWith(trapped(attach, "if-shell -F -t"));
     onTestFinished(() => {
-      for (const line of processesAt(join(dir, "s"))) process.kill(Number.parseInt(line, 10));
+      for (const line of processesAt(join(dir, "s")))
+        sendSignal(Number.parseInt(line, 10), "SIGTERM");
     });
     expect(result).toMatchObject({ status: "failed", restored: ["notes"], failed: ["api"] });
     expect(run(bundled, ["list-clients", "-t", "=api"]).trim()).not.toBe("");
@@ -1379,7 +1384,7 @@ const lives = (pid: string) => {
     return false;
   }
 };
-const wake = (pid: string) => lives(pid) && process.kill(Number(pid), "SIGCONT");
+const wake = (pid: string) => lives(pid) && sendSignal(pid, "SIGCONT");
 
 /**
  * A shell line that stops the server and fills its queue, and what frees the queue
@@ -1408,7 +1413,7 @@ setInterval(() => {}, 1000);
   return {
     fill: `kill -STOP ${pid}; '${process.execPath}' '${script}' >/dev/null 2>&1 & until [ -e '${full}' ]; do sleep .05; done`,
     async free(paused = pid) {
-      process.kill(Number(readFileSync(filler!, "utf8")), "SIGKILL");
+      sendSignal(readFileSync(filler!, "utf8"), "SIGKILL");
       wake(paused);
       await vi.waitFor(() => expect(sessions()).toEqual(["api", "notes"]), WAIT);
     },
@@ -1420,7 +1425,7 @@ it.skipIf(!ready)(
   async () => {
     const before = shape();
     const pid = serverPid();
-    onTestFinished(() => void wake(pid));
+    paused.push(testServer(Number(pid)));
     const result = await finishWith(trapped(`kill -STOP ${pid}; ${SENDS}`, ENDS));
     expect(result.status).toBe("failed");
     expect(result.message).toMatch(
@@ -1459,7 +1464,7 @@ it.skipIf(!ready)(
   async () => {
     const before = shape();
     const pid = serverPid();
-    onTestFinished(() => void wake(pid));
+    paused.push(testServer(Number(pid)));
     const late = `kill -STOP ${pid}; (sleep 12; kill -CONT ${pid}) >/dev/null 2>&1 & ${SENDS}`;
     const result = await finishWith(trapped(late, ENDS));
     expect(result.status, result.message).toBe("upgraded");
@@ -1473,7 +1478,7 @@ it.skipIf(!ready)(
   async () => {
     const before = shape();
     const pid = serverPid();
-    onTestFinished(() => void wake(pid));
+    paused.push(testServer(Number(pid)));
     const queue = fullQueue(pid);
     // A restore knows the sessions of the snapshot by their age, in whole seconds.
     await new Promise((resolve) => setTimeout(resolve, 2_100));
@@ -1512,7 +1517,7 @@ it.skipIf(!ready).each(["paused", "paused, with a full queue"])(
     );
     const result = await finishWith(client);
     const pid = readFileSync(`${rebuilt}-seen`, "utf8").trim();
-    onTestFinished(() => void wake(pid));
+    paused.push(testServer(Number(pid)));
     expect(pid).not.toBe(old);
     expect(result.status, result.message).toBe("failed");
     expect(result.message).toMatch(
@@ -1541,7 +1546,7 @@ it.skipIf(!ready)(
     );
     const code = await exited;
     const pid = readFileSync(frozen, "utf8").trim();
-    onTestFinished(() => void wake(pid));
+    paused.push(testServer(Number(pid)));
     expect(code).toBe(1);
     const folder = join(dir, "state", "upgrades", "t");
     const said = readdirSync(folder)
@@ -1567,7 +1572,7 @@ it.skipIf(!ready)(
   "doesn't say that no server runs when its queue is full",
   async () => {
     const pid = serverPid();
-    onTestFinished(() => void wake(pid));
+    paused.push(testServer(Number(pid)));
     const queue = fullQueue(pid);
     spawnSync("/bin/sh", ["-c", queue.fill], { env, stdio: "ignore", timeout: COMMAND_MS });
     const result = upgrade("--yes", "--end-running-agents");

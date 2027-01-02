@@ -1,0 +1,27 @@
+# For a host that gives no reader of its own, such as a test. The daemon gives its own, which don't block.
+command-center/discovery.ts: _tmuxRunner, readTmuxHere
+command-center/discovery.ts: discoverLiveSessionSummaries, _tmuxRunner
+command-center/discovery.ts: readAdoptedFleet, _tmuxRunner
+command-center/discovery.ts: readAdoptedSessionNames, _tmuxRunner
+command-center/discovery.ts: readLiveSessionSummaries, _tmuxRunner
+command-center/discovery.ts: readSessions, _tmuxRunner -> readSessionsOf
+# A start that finds another daemon, before it listens.
+lib/canonical-daemon-bootstrap.ts: defaultDependencies, createPinnedWorkspaceTmuxRunner -> captureTmuxServerProof
+# At the start, before the daemon listens.
+lib/daemon-embed.ts: startEmbeddedDaemonGeneration, catalogTmuxRunner -> assertSessionAtStart
+lib/daemon-embed.ts: startEmbeddedDaemonGeneration, catalogTmuxRunner -> createTmuxAuthorityReplacementProbe
+lib/daemon-embed.ts: startEmbeddedDaemonGeneration, catalogTmuxRunner -> readTmuxAtStart
+# At the start, before the daemon listens.
+lib/daemon-embed.ts: startEmbeddedDaemonGeneration, nativeGenerationTmuxRunner -> replaceOtherUpdater
+# At the start, before the daemon listens.
+lib/daemon-embed.ts: startEmbeddedDaemonGeneration, registryTmuxRunner -> readWorkspaceRegistrySessionInventory
+# What the lines above and below call.
+lib/tmux-client-execution.ts: askVersion, askTmux
+lib/tmux-here.ts: onTmuxHere, onSurroundingTmux
+lib/tmux-here.ts: readTmuxHere, onTmuxHere
+lib/tmux-here.ts: readTmuxHere, readTmux -> onTmuxHere
+lib/tmux-server-generation-runner.ts: createServerGenerationFencedTmuxRunner, run -> command.verify
+# What the lines above call.
+lib/workspace-pane-creation.ts: createPinnedWorkspaceTmuxRunner, runTmuxBinary -> String
+# For a command beside the daemon. The daemon gives its list at the start.
+lib/workspace-registry.ts: defaultListSessions, readTmuxHere -> readWorkspaceRegistrySessionInventory

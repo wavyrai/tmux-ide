@@ -11,7 +11,6 @@ lib/agent-discovery.ts -> tui/integrations/opencode.ts
 lib/app-config.ts -> tui/detect/classify.ts
 lib/bundled-tmux-check.ts -> plugins/safe-files.ts
 lib/canonical-split-mutation.ts -> terminal/session-runtime/registry.ts
-lib/catalog-fleet-read.ts -> command-center/discovery.ts
 lib/cli-action-bridge.ts -> command-center/actions/contract.ts
 lib/cli-action-bridge.ts -> command-center/actions/errors.ts
 lib/daemon-embed.ts -> chat/chat-runtime.ts

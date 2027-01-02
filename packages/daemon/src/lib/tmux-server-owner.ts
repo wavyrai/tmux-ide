@@ -1,3 +1,4 @@
+import { sessionTmuxRun } from "./tmux-unanswered.ts";
 import { createPaneReaderResolver } from "./tmux-pane-reader.ts";
 import { createNativeBrowserResolver } from "./tmux-native-browser.ts";
 import { createNativeSurfaceContextResolver } from "./native-surface-context.ts";
@@ -8,9 +9,10 @@ import {
   createNativeSplitReadiness,
   createStockSplitProbe,
 } from "./native-split-capability.ts";
+import { authorizeNow } from "./authorize-now.ts";
 import { executeCanonicalSplitMutation } from "./canonical-split-mutation.ts";
 import { createGuardedNativeSplitResize } from "./guarded-native-split-resize.ts";
-import { execFileSync } from "node:child_process";
+import { readTmuxVersion } from "@tmux-ide/tmux-bridge";
 import { requireSupportedTmuxVersion } from "./tmux-version.ts";
 import { PaneSourceDiscovery } from "./pane-source-discovery.ts";
 import { createBackgroundNativeCapture } from "./background-native-capture.ts";
@@ -74,7 +76,6 @@ import {
 } from "./workspace-pane-creation.ts";
 import { WorkspaceRegistry } from "./workspace-registry.ts";
 import {
-  createServerGenerationFencedTmuxRunner,
   createServerGenerationFencedTmuxAsyncRunner,
   type NativeTmuxServerIdentity,
 } from "./tmux-server-generation-runner.ts";
@@ -88,6 +89,8 @@ export interface NativeTmuxServerOwnerOptions {
   readonly stateDirectory: string;
   readonly webSocketUrl: string;
   readonly nativeServerIdentity?: NativeTmuxServerIdentity;
+  /** Aborted when the daemon stops before this owner is there. */
+  readonly signal?: AbortSignal;
   /** Names each step of this owner's teardown for the daemon's stop diagnostics. */
   readonly trackTeardown?: TrackTeardownStep;
 }
@@ -247,7 +250,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
   const generation = z.uuid().parse(options.generation);
   const authority = options.tmuxAuthority;
   requireSupportedTmuxVersion(
-    execFileSync(authority.executablePath, ["-V"], { encoding: "utf8", timeout: 3000 }),
+    readTmuxVersion({ executable: authority.executablePath, environment: process.env }),
   );
   if (authority.socketSelector.kind !== "path") {
     throw new Error("A server owner requires a proven direct socket authority");
@@ -259,21 +262,21 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     listSessions: () => [],
   });
   const sessionMutationFence = createTmuxSessionMutationFence();
-  const generationRun = sessionMutationFence.wrap(
-    createServerGenerationFencedTmuxRunner(authority, options.nativeServerIdentity),
-  );
-  requireSupportedTmuxVersion(generationRun(["display-message", "-p", "#{version}"]));
-  const identityParts = generationRun(["display-message", "-p", "#{pid}\t#{start_time}"]).split(
-    "\t",
-  );
-  const nativeServerIdentity = options.nativeServerIdentity ?? {
-    pid: identityParts[0]!,
-    startTime: identityParts[1]!,
-  };
+  let nativeServerIdentity = options.nativeServerIdentity;
+  if (!nativeServerIdentity) {
+    const ask = createPinnedWorkspaceTmuxAsyncRunner(authority);
+    const answer = await ask(["display-message", "-p", "#{pid}\t#{start_time}"], options.signal);
+    const [pid = "", startTime = ""] = answer.split("\t");
+    nativeServerIdentity = { pid, startTime };
+  }
   const generationRunAsync = createServerGenerationFencedTmuxAsyncRunner(
     authority,
     nativeServerIdentity,
   );
+  requireSupportedTmuxVersion(
+    await generationRunAsync(["display-message", "-p", "#{version}"], options.signal),
+  );
+  const fencedRunAsync = sessionMutationFence.wrapAsync(generationRunAsync);
   const orphanWatch = createOrphanedControlClientWatch({
     selector: authority.socketSelector,
     serverId: options.serverId,
@@ -289,7 +292,6 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     registry: workspaceRegistry,
     tmuxAuthority: authority,
     io: {
-      runTmux: generationRun,
       paneTmux,
       runAuthoredNative: createAuthoredNativeCommandRunner({
         environmentId: options.environmentId,
@@ -300,11 +302,17 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
       }),
     },
   });
+  const credentialLifetime = new AbortController();
   const paneCreation = new WorkspacePaneCreationAuthority({
     daemonInstanceId: generation,
     registry: workspaceRegistry,
     tmuxAuthority: authority,
-    io: { runTmux: generationRun },
+    io: {
+      runTmux: sessionTmuxRun(
+        sessionMutationFence.wrapAsync(generationRunAsync),
+        credentialLifetime.signal,
+      ),
+    },
   });
   let disposed = false;
   let observerStarted: Promise<void> | null = null;
@@ -341,13 +349,8 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
   const assertOpen = () => {
     if (disposed) throw new Error("Tmux server owner is retired");
   };
-  const credentialLifetime = new AbortController();
   const sourceCredentials = new PaneSourceCredentialAuthority({
-    run: (args) => {
-      assertOpen();
-      return generationRun(args);
-    },
-    runAsync: async (args, signal, runOptions) => {
+    run: async (args, signal, runOptions) => {
       assertOpen();
       const output = await generationRunAsync(
         args,
@@ -393,7 +396,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
               resolveSession: (name) => workspaceRegistry.get(name)?.sessionName ?? null,
               runNative: createGuardedNativeSplitResize({
                 observation: () => observationSelector,
-                runPinnedTmux: generationRun,
+                runPinnedTmux: fencedRunAsync,
               }),
             },
             operationId,
@@ -401,7 +404,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
             () => {
               assertOpen();
               if (!authorizeBeforeEffect) throw new Error("Missing execution authorization");
-              authorizeBeforeEffect();
+              authorizeNow(authorizeBeforeEffect);
             },
           );
         if (intent.verb === "workspace.pane.read")
@@ -437,7 +440,6 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
         }
         return multiplexer.mutate(
           { operationId, expectedDaemonInstanceId: generation, intent },
-          timing,
           { authorize: authorizeBeforeEffect, signal },
         );
       },
@@ -448,13 +450,13 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
       splitLayoutEpoch: () => observationSelector.nativeServerEpoch,
       splitLayoutPrepare: createNativeSplitReadiness({
         observation: () => observationSelector ?? null,
-        runPinnedTmux: generationRun,
+        runPinnedTmux: fencedRunAsync,
       }),
       splitLayoutCapability: createNativeSplitCapabilityProbe({
         observation: () => observationSelector ?? null,
-        runPinnedTmux: generationRun,
+        runPinnedTmux: fencedRunAsync,
       }),
-      splitLayoutStock: createStockSplitProbe({ runPinnedTmux: generationRun }),
+      splitLayoutStock: createStockSplitProbe({ runPinnedTmux: fencedRunAsync }),
       createOwnedViewerAdapter: createOwnedViewerAdapterFactory({
         environmentId: options.environmentId,
         serverScope: { serverId: options.serverId, generation },
@@ -495,7 +497,6 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     resolveInteractionEndpoint: (workspaceName, semanticPaneId) =>
       interactionEvidence?.captureAuthoredEndpoint(workspaceName, semanticPaneId) ?? null,
     onInventory: async (snapshot, signal) => {
-      multiplexer.adoptPaneInventory(snapshot.panes);
       interactionEvidence.adoptInventory(snapshot.panes);
       await sourceDiscovery.prepare(
         snapshot.panes.map((pane) => ({
@@ -512,7 +513,6 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
       );
     },
     onSessionInventory: async (session, snapshot, signal) => {
-      multiplexer.adoptSessionPaneInventory(session, snapshot?.panes ?? []);
       interactionEvidence.adoptSessionInventory(session, snapshot?.panes ?? []);
       if (snapshot)
         await sourceDiscovery.prepare(
@@ -586,11 +586,14 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     semanticPaneCatalog: terminalInventoryRuntime.semanticPaneCatalog,
   });
   const backend = createSessionRuntimeMultiplexerBackend({
-    resolvePaneSourceCredential: (credential, session, claimed) =>
-      sourceCredentials.resolve(credential, session, claimed),
-    resolvePaneSourceBinding: (credential, session, claimed) => {
-      const grant = sourceCredentials.resolveBinding(credential, session, claimed);
-      return grant ? interactionEvidence.captureSourceBinding(grant) : null;
+    resolvePaneSource: async (credential, session, claimed) => {
+      const grant = await sourceCredentials.resolveBinding(credential, session, claimed);
+      return (
+        grant && {
+          semanticPaneId: grant.semanticPaneId,
+          binding: interactionEvidence.captureSourceBinding(grant),
+        }
+      );
     },
     registry: sessionRuntimeRegistry,
     resolveSession: (name) => workspaceRegistry.get(name)?.sessionName ?? null,
@@ -604,7 +607,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
   const sessionCreator = createNativeTmuxSessionCreator({
     generation,
     registry: workspaceRegistry,
-    run: generationRun,
+    run: generationRunAsync,
     assertOpen,
   });
   const sessionOpener = createNativeTmuxSessionOpener({
@@ -666,6 +669,9 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
       ];
     },
   });
+  // An owner that is ready after all goes as well: a stopped list disposes it.
+  const giveUp = () => terminalInventoryRuntime.dispose();
+  options.signal?.addEventListener("abort", giveUp);
   try {
     await terminalInventoryRuntime.whenReady();
     await catalog();
@@ -676,7 +682,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     for (const workspace of workspaceRegistry.list()) {
       if (startupSignal.aborted) break;
       try {
-        await sourceCredentials.reconcileSessionAsync(workspace.sessionName, startupSignal);
+        await sourceCredentials.reconcileSession(workspace.sessionName, startupSignal);
       } catch {
         // A failed grant is unavailable; request-time reconciliation can retry.
       }
@@ -687,6 +693,8 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
   } catch (error) {
     await dispose();
     throw error;
+  } finally {
+    options.signal?.removeEventListener("abort", giveUp);
   }
   return {
     readServerVersion: async (signal?: AbortSignal) => {
@@ -809,7 +817,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     workspaceRegistry,
     nativeServerIdentity,
     /** This server process and the runners fenced to it, for the daemon's chat panes. */
-    tmux: { identity: nativeServerIdentity, run: generationRun, runAsync: generationRunAsync },
+    tmux: { identity: nativeServerIdentity, runAsync: generationRunAsync },
     interactionReceipts,
     get interactionObservation(): InteractionObservationStatusStore | null {
       return disposed ? null : interactionObservation;
@@ -817,16 +825,20 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     get interactionEvidence(): InteractionEvidenceAuthority | null {
       return disposed ? null : interactionEvidence;
     },
-    resolveInteractionSource: (
+    resolveInteractionSource: async (
       credential: string,
       workspaceName: string,
       claimedSemanticPaneId: string,
-    ): ReturnType<InteractionEvidenceAuthority["captureSourceBinding"]> => {
+    ): Promise<ReturnType<InteractionEvidenceAuthority["captureSourceBinding"]>> => {
       if (disposed) return null;
       const session = workspaceRegistry.get(workspaceName)?.sessionName;
       if (!session) return null;
-      const grant = sourceCredentials.resolveBinding(credential, session, claimedSemanticPaneId);
-      return grant ? interactionEvidence.captureSourceBinding(grant) : null;
+      const grant = await sourceCredentials.resolveBinding(
+        credential,
+        session,
+        claimedSemanticPaneId,
+      );
+      return grant && !disposed ? interactionEvidence.captureSourceBinding(grant) : null;
     },
     multiplexerBackend,
     sessionRuntimeRegistry,

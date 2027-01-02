@@ -22,11 +22,16 @@ export {
   changeTmuxAsync,
   openTmux,
   openTmuxAside,
+  openTmuxPipes,
   readTmux,
+  readTmuxVersion,
+  readTmuxVersionAsync,
   tmuxProgramVersion,
+  waitForTmux,
   type TmuxAnswer,
   type TmuxServer,
 } from "./start.ts";
+export { runProgram } from "./run-program.ts";
 export { quoted, type AsyncRefusalProbe, type RefusalProbe } from "./refused-socket.ts";
 export {
   getSessionCwd,

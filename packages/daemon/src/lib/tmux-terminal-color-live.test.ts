@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { shellEscape } from "./shell.ts";
 import {
-  prepareTmuxTruecolorEnvironment,
+  prepareTmuxTruecolorEnvironmentAsync,
   TMUX_TRUECOLOR_INTERACTIVE_SHELL_COMMAND,
   truecolorShellCommand,
 } from "./tmux-terminal-color.ts";
@@ -123,7 +123,7 @@ describe
       expect(firstFrame).toMatch(/ENV:unset:truecolor:(?:screen|tmux)-256color/u);
       expect(firstFrame).toContain("\u001b[38;2;1;2;3mRGB");
 
-      prepareTmuxTruecolorEnvironment(raw, "first");
+      await prepareTmuxTruecolorEnvironmentAsync(async (args) => raw(args), "first");
       expect(raw(["show-environment", "-t", "=first", "NO_COLOR"])).toBe("-NO_COLOR");
       expect(raw(["show-environment", "-t", "=first", "COLORTERM"])).toBe("COLORTERM=truecolor");
 

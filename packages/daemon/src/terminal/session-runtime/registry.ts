@@ -1,5 +1,6 @@
 import type { HistoryAnchorRequest, HistoryAnchorResult } from "@tmux-ide/contracts";
 import { StockCaptureTabUnavailableError } from "./stock-capture-fidelity.ts";
+import { authorizeNow } from "../../lib/authorize-now.ts";
 import type { OwnedNativePlanCompletion } from "../../lib/owned-native-interaction-bindings.ts";
 import type {
   NativeBackingIdentity,
@@ -57,6 +58,7 @@ import type { PaneStreamMirror } from "../pane-stream/pane-stream-websocket.ts";
 import {
   SessionSemanticMutationExecutor,
   type SessionRuntimeIntentResult,
+  type AuthorizeBeforeEffect,
   type SessionRuntimeAutomationAuthority,
   type SessionRuntimeInteractionContext,
   type SessionRuntimeTmuxObservation,
@@ -858,7 +860,7 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
     operationId: string,
     rawIntent: SessionRuntimeSemanticIntent,
     semanticPaneId: string,
-    authorizeBeforeEffect?: () => void,
+    authorizeBeforeEffect?: AuthorizeBeforeEffect,
     sourceBinding?: SessionRuntimeInteractionContext["source"],
   ): Promise<SessionRuntimeIntentResult> {
     const intent = SessionRuntimeSemanticIntentSchemaZ.parse(rawIntent);
@@ -1129,8 +1131,8 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
       authenticatedSourceSemanticPaneId,
       authorizeBeforeEffect: requiresGeometry
         ? () => {
-            authorizeBeforeEffect?.();
-            authorizeGeometry!();
+            if (authorizeBeforeEffect) authorizeNow(authorizeBeforeEffect);
+            authorizeNow(authorizeGeometry!);
           }
         : authorizeBeforeEffect,
     });

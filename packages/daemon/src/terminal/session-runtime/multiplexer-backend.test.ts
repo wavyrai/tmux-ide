@@ -11,7 +11,11 @@ import type {
   SessionRuntimeExecutionHandle,
 } from "./registry.ts";
 import { SessionRuntimeRegistry } from "./registry.ts";
-import { createSessionRuntimeMultiplexerBackend } from "./multiplexer-backend.ts";
+import {
+  createSessionRuntimeMultiplexerBackend,
+  type SessionRuntimeMultiplexerBackendOptions,
+} from "./multiplexer-backend.ts";
+import { TmuxNotAnsweringError } from "../../lib/tmux-unanswered.ts";
 import { WorkspaceMultiplexerError } from "../../lib/workspace-multiplexer-verbs.ts";
 import { SessionRuntimeIntentError } from "./semantic-mutation-executor.ts";
 import { SessionRuntimeTransportBinder } from "./transport-binding.ts";
@@ -119,12 +123,12 @@ function rig() {
       _operationId: string,
       intent: SessionRuntimeSemanticIntent,
       _source: string,
-      authorizeBeforeEffect?: () => void,
+      authorizeBeforeEffect?: () => void | Promise<void>,
     ) => {
       if (intent.verb !== "workspace.pane.send") {
         throw new Error("Pane credentials authorize pane sends only");
       }
-      authorizeBeforeEffect?.();
+      await authorizeBeforeEffect?.();
       return { outcome: "applied" };
     },
   );
@@ -155,14 +159,6 @@ function rig() {
     submitAuthenticatedIntent,
     submitPaneCredentialIntent,
   } as unknown as SessionRuntimeRegistry;
-  const resolvePaneSourceCredential = vi.fn(
-    (credential: string | undefined, session: string, claimed: string | undefined) =>
-      credential === "valid-pane-token" &&
-      session === "alpha-session" &&
-      (claimed === undefined || claimed === "pane.source")
-        ? "pane.source"
-        : null,
-  );
   const sourceBinding = {
     endpoint: testInteractionContext({
       verb: "workspace.pane.read",
@@ -172,12 +168,18 @@ function rig() {
     }).destination,
     bindingId: OPERATION_IDS[0]!,
   };
-  const resolvePaneSourceBinding = vi.fn(() => sourceBinding);
+  type Resolve = NonNullable<SessionRuntimeMultiplexerBackendOptions["resolvePaneSource"]>;
+  const resolvePaneSource = vi.fn<Resolve>(async (credential, session, claimed) =>
+    credential === "valid-pane-token" &&
+    session === "alpha-session" &&
+    (claimed === undefined || claimed === "pane.source")
+      ? { semanticPaneId: "pane.source", binding: sourceBinding }
+      : null,
+  );
   const backend = createSessionRuntimeMultiplexerBackend({
-    resolvePaneSourceBinding,
+    resolvePaneSource,
     registry,
     resolveSession: (workspaceName) => (workspaceName === "alpha" ? "alpha-session" : null),
-    resolvePaneSourceCredential,
   });
   return {
     acquireController,
@@ -185,8 +187,7 @@ function rig() {
     close,
     connect,
     registry,
-    resolvePaneSourceCredential,
-    resolvePaneSourceBinding,
+    resolvePaneSource,
     sourceBinding,
     submitAuthenticatedIntent,
     submitIntent,
@@ -468,6 +469,28 @@ describe("createSessionRuntimeMultiplexerBackend", () => {
     expect(h.submitPaneCredentialIntent).not.toHaveBeenCalled();
   });
 
+  it.each([1, 2])("says that nothing was sent when tmux is silent at look %i", async (look) => {
+    const h = rig();
+    const answer = h.resolvePaneSource.getMockImplementation()!;
+    let looks = 0;
+    h.resolvePaneSource.mockImplementation(async (...args) => {
+      if ((looks += 1) === look) throw new TmuxNotAnsweringError(new Error(""), "nothing was sent");
+      return answer(...args);
+    });
+    const send = {
+      verb: "workspace.pane.send",
+      workspaceName: "alpha",
+      semanticPaneId: "pane.alpha",
+      text: "never delivered",
+      submit: true,
+      origin: "sdk",
+    } as const;
+    await expect(
+      h.backend.mutate(request(send), undefined, "valid-pane-token"),
+    ).rejects.toMatchObject({ name: "WorkspaceMultiplexerError", code: "busy" });
+    expect(looks).toBe(look);
+  });
+
   it("rejects a direct semantic mutation with no authenticated principal", async () => {
     const h = rig();
     await expect(
@@ -490,11 +513,11 @@ describe("createSessionRuntimeMultiplexerBackend", () => {
     const effect = vi.fn();
     h.submitPaneCredentialIntent.mockImplementationOnce(
       async (_session, _operation, _intent, _source, authorize) => {
-        h.resolvePaneSourceBinding.mockReturnValue({
-          ...h.sourceBinding,
-          bindingId: OPERATION_IDS[1]!,
+        h.resolvePaneSource.mockResolvedValue({
+          semanticPaneId: "pane.source",
+          binding: { ...h.sourceBinding, bindingId: OPERATION_IDS[1]! },
         });
-        authorize?.();
+        await authorize?.();
         effect();
         return { outcome: "applied" };
       },
@@ -522,8 +545,8 @@ describe("createSessionRuntimeMultiplexerBackend", () => {
     const effect = vi.fn();
     h.submitPaneCredentialIntent.mockImplementationOnce(
       async (_session, _operationId, _intent, _source, authorizeBeforeEffect) => {
-        h.resolvePaneSourceCredential.mockReturnValue(null);
-        authorizeBeforeEffect?.();
+        h.resolvePaneSource.mockResolvedValue(null);
+        await authorizeBeforeEffect?.();
         effect();
         return { outcome: "applied" };
       },

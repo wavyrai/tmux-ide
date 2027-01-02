@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -17,6 +17,7 @@ import { WebSocket } from "ws";
 import { CHAT_LANE_PATH, CHAT_LANE_SUBPROTOCOL } from "@tmux-ide/contracts";
 import { CLAUDE_CODE_HARNESS } from "../../chat/chat-service.ts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
+import { processId, sendSignal } from "../../../test-support/process-signal.ts";
 
 /**
  * #893 through the real daemon on a private tmux server: workspace.chat.create
@@ -169,7 +170,7 @@ describe.skipIf(!hasTmux).sequential("chat panes through the daemon, live tmux",
     handle = null;
     spawnSync(executablePath, ["-S", socketPath, "kill-server"], { stdio: "ignore" });
     for (const pid of agentPids()) {
-      if (alive(pid)) process.kill(pid, "SIGKILL");
+      if (alive(pid)) sendSignal(pid, "SIGKILL");
     }
     for (const [name, value] of Object.entries(previousEnvironment)) {
       if (value === undefined) delete process.env[name];
@@ -270,5 +271,44 @@ describe.skipIf(!hasTmux).sequential("chat panes through the daemon, live tmux",
       readFileSync(join(root, "home", "chats", chatId, "snapshot.json"), "utf8"),
     ) as { status: { phase: string } };
     expect(snapshot.status.phase).toBe("stopped");
+  });
+
+  it("goes on for everybody else while tmux is frozen, and makes the chat once (#1238)", async () => {
+    handle ??= await startDaemon();
+    const server = Number(run(["display-message", "-p", "#{pid}"]));
+    const panes = () => run(["list-panes", "-a", "-F", "#{pane_id}"]).split("\n").length;
+    const [before, agentsBefore] = [panes(), agentPids().filter(alive).length];
+    const operationId = randomUUID();
+    const body = async () =>
+      (await (await createChat(operationId, ownerToken)).json()) as Record<string, unknown>;
+    // tmux goes on by itself after a while, or a daemon that waits for it would stop this test too.
+    const thaw = spawn("/bin/sh", ["-c", `sleep 40; kill -CONT ${processId(server)}`], {
+      stdio: "ignore",
+      detached: true,
+    });
+    try {
+      sendSignal(server, "SIGSTOP");
+      let busy = true;
+      const asked = body().finally(() => (busy = false));
+      let longest = 0;
+      while (busy) {
+        const from = performance.now();
+        expect((await fetch(`${handle.apiBaseUrl}/healthz`)).status).toBe(200);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        longest = Math.max(longest, performance.now() - from);
+      }
+      // A call that blocks the daemon takes 5 s here, or as long as tmux is frozen.
+      expect(longest).toBeLessThan(1_000);
+      expect(await asked).toMatchObject({ ok: false, error: { code: "workspace_unavailable" } });
+    } finally {
+      process.kill(-thaw.pid!, "SIGKILL");
+      sendSignal(server, "SIGCONT");
+    }
+    const made = (await body()) as { ok: boolean; result: { chatId: string; pane: string } };
+    expect(made.ok).toBe(true);
+    expect(await body()).toMatchObject({ result: { chatId: made.result.chatId } });
+    await waitFor(() => screen(made.result.pane).includes("[idle]"), "the chat's first screen");
+    expect(panes()).toBe(before + 1);
+    expect(agentPids().filter(alive)).toHaveLength(agentsBefore + 1);
   });
 });

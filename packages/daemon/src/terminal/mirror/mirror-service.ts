@@ -17,12 +17,13 @@ import { RegisteredWindowGuard, type RegisteredWindowReader } from "./registered
 import type { OwnedViewerAdapter } from "./owned-viewer-adapter.ts";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { authorizeNow } from "../../lib/authorize-now.ts";
 import { resolveTmuxExecutable, tmuxClientEnvironment } from "../../lib/tmux-client-execution.ts";
 import {
   captureUnixSocketIdentity,
   revalidateUnixSocketIdentity,
 } from "../../lib/unix-socket-authority.ts";
-import { execFile } from "node:child_process";
+import { changeTmuxAsync, type TmuxError } from "@tmux-ide/tmux-bridge";
 /**
  * MirrorService — the daemon-side shared mirror layer (m43 card 1).
  *
@@ -616,7 +617,7 @@ export class MirrorService {
     const successor = current().prepareSuccessor(captured);
     const authorize = () => {
       current().resolve(captured);
-      authorizeBeforeEffect();
+      authorizeNow(authorizeBeforeEffect);
     };
     const result = entry!.stockSplitEpoch
       ? await resizeStockSplit(resolved.request, resolved.session.created, authorize, {
@@ -961,32 +962,19 @@ export class MirrorService {
                   }
                 : undefined,
             }),
-          executeWindowLinkGuard: (args) => {
+          executeWindowLinkGuard: async (args) => {
             if (!mutationSocketIdentity || !executable)
               throw new Error("Window link mutation requires a pinned socket authority");
             if (this.opts.resolveSocketPath) this.opts.resolveSocketPath();
             const socket = revalidateUnixSocketIdentity(mutationSocketIdentity);
-            return new Promise((resolve) => {
-              execFile(
-                executable,
-                ["-N", "-u", "-S", socket, ...args],
-                {
-                  timeout: 5000,
-                  killSignal: "SIGKILL",
-                  maxBuffer: 65536,
-                  encoding: "utf8",
-                  env: environment,
-                },
-                (error, stdout) => {
-                  const status = !error
-                    ? 0
-                    : typeof error.code === "number" && !error.killed
-                      ? error.code
-                      : null;
-                  resolve({ status, stdout });
-                },
-              );
-            });
+            try {
+              const server = { executable, environment, select: ["-S", socket] as const };
+              return { status: 0, stdout: await changeTmuxAsync(server, args, { limitMs: 5_000 }) };
+            } catch (error) {
+              // Only tmux's own exit code is an answer. After a limit nobody knows.
+              const { code } = (error as TmuxError).cause as { code?: unknown };
+              return { status: typeof code === "number" ? code : null, stdout: "" };
+            }
           },
           historyLines: this.opts.historyLines,
           textReads: this.textReadsOf(session),

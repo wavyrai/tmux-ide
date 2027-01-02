@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { APP_HOST_SESSION, hostedCommandLine, hostCreateArgv } from "./hosted.ts";
+import { sendSignal } from "../../../test-support/process-signal.ts";
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 const hasBun = spawnSync("bun", ["--version"], { stdio: "ignore" }).status === 0;
@@ -49,7 +50,7 @@ describe.skipIf(!hasTmux || !hasBun)("hosted OpenTUI host death", () => {
     if (rendererPid !== null && rendererIdentity !== null) {
       if (processIdentity(rendererPid) === rendererIdentity) {
         try {
-          process.kill(rendererPid, "SIGKILL");
+          sendSignal(rendererPid, "SIGKILL");
         } catch {
           // It exited after the identity probe.
         }

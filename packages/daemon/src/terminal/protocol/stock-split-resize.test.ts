@@ -211,6 +211,10 @@ describe("stock split resize", () => {
         { readOptions, send },
       ),
     ).rejects.toThrow("retired");
+    // A promise is not a yes: nothing waits for it here.
+    await expect(
+      resizeStockSplit(request, "1700000000", async () => {}, { readOptions, send }),
+    ).rejects.toThrow("answer at once");
     expect(send).not.toHaveBeenCalled();
   });
   it("sends nothing when the window's options cannot be read", async () => {

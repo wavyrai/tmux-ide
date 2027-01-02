@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ChatId } from "./chat-model.ts";
 import { parseChatOption } from "../terminal/protocol/chat-option.ts";
 import { CHAT_PANE_OPTION, ChatPaneWatcher, createChatPane, type TmuxRun } from "./chat-panes.ts";
+import { sendSignal } from "../../test-support/process-signal.ts";
 
 /** S2's pid-tied parser, with the pid it accepted, so assertions show the whole stamp. */
 function chatOption(value: string, panePid: string) {
@@ -24,12 +25,13 @@ const SECOND = "chat_ZyXwVu987_-1" as ChatId;
 const placeholder = (chatId: ChatId) => [
   process.execPath,
   "-e",
-  "console.log(`placeholder ${process.argv[1]} ${process.env.S3_MARK}:${process.pid}`); setInterval(() => {}, 1e6)",
-  chatId,
+  "console.log(`placeholder ${process.argv[3]} ${process.env.S3_MARK}:${process.pid}`); setInterval(() => {}, 1e6)",
+  ...["cli.js", "chat", chatId],
 ];
 
 interface Server {
-  run: TmuxRun;
+  run: (args: readonly string[]) => string;
+  tmux: TmuxRun;
   session: string;
   window: string;
   sourcePane: string;
@@ -40,7 +42,7 @@ interface Server {
 async function withServer(body: (server: Server) => void | Promise<void>): Promise<void> {
   const directory = mkdtempSync(join(tmpdir(), "zz-s3-"));
   const socket = join(directory, "s");
-  const run: TmuxRun = (args) => {
+  const run = (args: readonly string[]) => {
     const result = spawnSync("tmux", ["-S", socket, ...args], { encoding: "utf8" });
     if (result.status !== 0) throw new Error(result.stderr || `tmux ${args[0]} failed`);
     return result.stdout;
@@ -65,6 +67,7 @@ async function withServer(body: (server: Server) => void | Promise<void>): Promi
       .split("\t");
     await body({
       run,
+      tmux: async (args) => run(args),
       session: session!,
       window: window!,
       sourcePane: sourcePane!,
@@ -76,7 +79,7 @@ async function withServer(body: (server: Server) => void | Promise<void>): Promi
   }
 }
 
-function paneFacts(run: TmuxRun, pane: string) {
+function paneFacts(run: Server["run"], pane: string) {
   const [dead, pid, option] = run([
     "display-message",
     "-p",
@@ -97,13 +100,13 @@ function waitFor(condition: () => boolean, what: string): void {
   }
 }
 
-const capture = (run: TmuxRun, pane: string) =>
+const capture = (run: Server["run"], pane: string) =>
   run(["capture-pane", "-p", "-J", "-S", "-200", "-t", pane]);
 
 function watcherFor(server: Server, onClosed = vi.fn()) {
   const env = (chatId: ChatId) => ({ S3_MARK: `mark-${chatId}` });
   const watcher = new ChatPaneWatcher({
-    run: server.run,
+    run: server.tmux,
     command: placeholder,
     env,
     cwd: () => server.cwd,
@@ -114,7 +117,7 @@ function watcherFor(server: Server, onClosed = vi.fn()) {
 
 function create(server: Server, chatId: ChatId) {
   return createChatPane({
-    run: server.run,
+    run: server.tmux,
     chatId,
     harness: "claude-code",
     target: { session: server.session, window: server.window, sourcePane: server.sourcePane },
@@ -128,10 +131,10 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
   it("keeps the pane of a placeholder that exits at once, and the watcher respawns it", async () => {
     await withServer(async (server) => {
       // Exits before a second tmux command could set remain-on-exit on its pane.
-      const quick = ["/bin/sh", "-c", "exit 3"];
+      const quick = ["/bin/sh", "-c", "exit 3", "cli.js", "chat", CHAT];
       for (let attempt = 0; attempt < 5; attempt += 1) {
-        const created = createChatPane({
-          run: server.run,
+        const created = await createChatPane({
+          run: server.tmux,
           chatId: CHAT,
           harness: "claude-code",
           target: { session: server.session, window: server.window, sourcePane: server.sourcePane },
@@ -144,7 +147,7 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
           server.run(["show-options", "-p", "-v", "-t", created.pane, "remain-on-exit"]).trim(),
         ).toBe("on");
         const watcher = new ChatPaneWatcher({
-          run: server.run,
+          run: server.tmux,
           command: () => quick,
           env: () => ({}),
           cwd: () => server.cwd,
@@ -160,8 +163,8 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
   });
 
   it("creates a chat pane with remain-on-exit and a stamp tied to its own pid", async () => {
-    await withServer((server) => {
-      const created = create(server, CHAT);
+    await withServer(async (server) => {
+      const created = await create(server, CHAT);
       expect(created.session).toBe(server.session);
       const facts = paneFacts(server.run, created.pane);
       expect(facts.pid).toBe(String(created.pid));
@@ -179,8 +182,8 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
         "the placeholder's output",
       );
 
-      const window = createChatPane({
-        run: server.run,
+      const window = await createChatPane({
+        run: server.tmux,
         chatId: SECOND,
         harness: "custom",
         target: { session: server.session, newWindow: true },
@@ -198,7 +201,7 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
 
   it("respawns a killed placeholder with its command and env, and stamps the new pid", async () => {
     await withServer(async (server) => {
-      const created = create(server, CHAT);
+      const created = await create(server, CHAT);
       const { watcher, onClosed } = watcherFor(server);
       watcher.track(CHAT, "claude-code", created.pane);
       waitFor(
@@ -206,7 +209,7 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
         "the first placeholder",
       );
 
-      process.kill(created.pid);
+      sendSignal(created.pid, "SIGTERM");
       waitFor(() => paneFacts(server.run, created.pane).dead, "the pane to go dead");
       const deadFacts = paneFacts(server.run, created.pane);
       // Dead pane, stamp still names the exited pid: no badge.
@@ -254,13 +257,13 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
 
   it("treats kill-pane as close, once; an unreachable tmux closes nothing", async () => {
     await withServer(async (server) => {
-      const created = create(server, CHAT);
+      const created = await create(server, CHAT);
       const { watcher, onClosed } = watcherFor(server);
       watcher.track(CHAT, "claude-code", created.pane);
       expect((await watcher.tick()).closed).toEqual([]);
 
       const down = new ChatPaneWatcher({
-        run: () => {
+        run: async () => {
           throw new Error("no server running");
         },
         command: placeholder,
@@ -283,9 +286,9 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
 
   it("discovers chat panes after a restart and ignores other panes and garbage", async () => {
     await withServer(async (server) => {
-      const first = create(server, CHAT);
-      const second = create(server, SECOND);
-      process.kill(second.pid);
+      const first = await create(server, CHAT);
+      const second = await create(server, SECOND);
+      sendSignal(second.pid, "SIGTERM");
       waitFor(() => paneFacts(server.run, second.pane).dead, "the second pane to go dead");
       const garbage = server
         .run(["split-window", "-t", server.sourcePane, "-P", "-F", "#{pane_id}", "sleep", "600"])
@@ -294,7 +297,7 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
 
       // A new watcher, as a restarted daemon builds it, knows nothing yet.
       const { watcher, onClosed } = watcherFor(server);
-      const found = watcher.discover();
+      const found = await watcher.discover();
       expect(found.sort((a, b) => a.pane.localeCompare(b.pane))).toEqual(
         [
           { chatId: CHAT, harness: "claude-code", pane: first.pane, pid: first.pid, dead: false },

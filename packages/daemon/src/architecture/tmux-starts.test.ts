@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { sourceFiles } from "../../test-support/folder-imports.ts";
 import {
+  nodeTimeLimits,
   processStarts,
   softTmuxLimits,
   startListProblems,
@@ -17,9 +18,15 @@ import {
  * fails here, and so does a line that is gone.
  *
  * A caller of a wrapper, such as `runTmux`, isn't on the list; the wrapper is.
+ * A line with # says why the next one stays.
  */
 const REPO = fileURLToPath(new URL("../../../../", import.meta.url));
 const LIST = fileURLToPath(new URL("./tmux-starts.txt", import.meta.url));
+
+const listed = () =>
+  readFileSync(LIST, "utf8")
+    .split("\n")
+    .filter((line) => line && !line.startsWith("#"));
 
 /** The one entry. In the end it is the only file that starts tmux. */
 const ENTRY = "packages/tmux-bridge/src/start.ts";
@@ -60,6 +67,10 @@ const OTHER_PROGRAMS: readonly (readonly [start: string, runs: string])[] = [
     "launchctl or systemctl.",
   ],
   [
+    "packages/daemon/src/lib/daemon-session-monitor.ts: execMonitorCommandAsync, execFile executable",
+    "lsof and ps.",
+  ],
+  [
     "packages/daemon/src/lib/development-app.ts: launchDevelopmentApp, spawn admittedLaunch.bin",
     "A screen of our own.",
   ],
@@ -82,6 +93,10 @@ const OTHER_PROGRAMS: readonly (readonly [start: string, runs: string])[] = [
   [
     "packages/daemon/src/lib/project-init-runner.ts: runInit, hands on spawn",
     "Our command line, for `init`.",
+  ],
+  [
+    "packages/daemon/src/lib/project-readiness-probe.ts: runCommand, execFile executable",
+    "git or an agent, for its version. tmux has a function of its own there.",
   ],
   [
     "packages/daemon/src/lib/project-start.ts: runProgram, spawn program.file",
@@ -129,7 +144,10 @@ const OTHER_PROGRAMS: readonly (readonly [start: string, runs: string])[] = [
     "open or xdg-open.",
   ],
   ["packages/tmux-bridge/src/refused-socket.ts: lsof, execFileSync LSOF", "lsof."],
-  ["packages/tmux-bridge/src/refused-socket.ts: lsofAsync, execFile LSOF", "lsof."],
+  [
+    "packages/tmux-bridge/src/run-program.ts: runProgram, execFile program",
+    "What its caller names. tmux only for the entry.",
+  ],
   ["packages/tmux-bridge/src/runner.ts: _spawner, hands on spawn", "tsx, for the session monitor."],
 ];
 
@@ -162,7 +180,7 @@ describe("programs that the product starts", () => {
       starts.filter((start) => isOther(start) === other).map(({ line }) => line);
     const problems = [
       ...startListProblems(
-        readFileSync(LIST, "utf8").split("\n").filter(Boolean),
+        listed(),
         lines(false),
         `If this starts tmux, use a function of ${ENTRY}, such as readTmux. ` +
           "If it never does, add it to OTHER_PROGRAMS with what it starts. Only a moved or " +
@@ -179,24 +197,16 @@ describe("programs that the product starts", () => {
   });
 });
 
-/** Time limits in files that start tmux, of calls that never connect to a tmux server. */
-const NO_SERVER_ASKED = [
-  // Asks programs, tmux among them, for their version.
-  "packages/daemon/src/lib/project-readiness-probe.ts: runCommand, timeout options.timeoutMs",
-  // `ps`.
-  "packages/daemon/src/tmux-upgrade/io.ts: processTable, timeout 5_000",
-];
-
 describe("a tmux call with a time limit", () => {
   // On Linux, a tmux that waits for a full queue doesn't end on SIGTERM, and Node waits on (#1267).
   it("ends with SIGKILL", { timeout: 60_000 }, () => {
-    const listed = readFileSync(LIST, "utf8").split("\n");
+    const lines = listed();
     const starts = (file: string) =>
-      file === ENTRY || listed.some((line) => line.startsWith(`${file}: `));
+      file === ENTRY || lines.some((line) => line.startsWith(`${file}: `));
     const soft = productFiles().flatMap((file) =>
       softTmuxLimits(file, readFileSync(join(REPO, file), "utf8"), starts(file)),
     );
-    expect(soft, 'Add `killSignal: "SIGKILL"`.').toEqual(NO_SERVER_ASKED);
+    expect(soft, 'Add `killSignal: "SIGKILL"`.').toEqual([]);
   });
 
   it.each([
@@ -207,10 +217,56 @@ describe("a tmux call with a time limit", () => {
     ["a wrapper, in any file", "runTmux(args, { timeout: 5 })", false, 1],
     ["SIGKILL", 'execFile(tmux, args, { timeout: 5, killSignal: "SIGKILL" })', true, 0],
     ["another program", 'execFile("/bin/ps", args, { timeout: 5 })', true, 0],
-    ["the version", 'execFile(tmux, ["-V"], { timeout: 5 })', true, 0],
+    ["the version", 'execFile(tmux, ["-V"], { timeout: 5 })', true, 1],
     ["a file without tmux", "execFile(git, args, { timeout: 5 })", false, 0],
   ])("is judged right: %s", (_, call, starts, count) => {
     expect(softTmuxLimits("a.ts", `function f() { ${call} }`, starts)).toHaveLength(count);
+  });
+});
+
+/**
+ * Calls with Node's own `timeout`, which can give a late answer as an empty or a
+ * shorter one (see run-program.ts). What that does at worst in each was looked at
+ * on card #1198. This list may only get shorter.
+ */
+const NODE_LIMITS: readonly string[] = [
+  "packages/daemon/src/chat/claude-agent-command.ts: runVersion, path",
+  "packages/daemon/src/lib/daemon-service-manager.ts: runCommand, file",
+  "packages/daemon/src/lib/development-build-manager.ts: command, executable",
+  'packages/daemon/src/lib/development-container.ts: developmentContainer, "/usr/bin/ssh-keygen"',
+  'packages/daemon/src/lib/development-container.ts: run, "docker"',
+  'packages/daemon/src/lib/development-diagnostics.ts: developmentDiagnostics, "git"',
+  "packages/daemon/src/lib/development-ssh.ts: developmentSshHandshake, authority.executable",
+  'packages/daemon/src/lib/orphaned-control-clients.ts: listProcesses, "/bin/ps"',
+  "packages/daemon/src/lib/project-readiness-probe.ts: runCommand, executable",
+  'packages/daemon/src/lib/project-resolver.ts: runGit, "git"',
+  'packages/daemon/src/lib/tmux-server-process.ts: readProcessStartMark, "/bin/ps"',
+  'packages/daemon/src/lib/tmux-server-registration.ts: tmuxServerProcessReplaced, "/bin/ps"',
+  'packages/daemon/src/lib/tmux-socket-keeper.ts: touch, "/usr/bin/touch"',
+  'packages/daemon/src/tui/detect/process-tree.ts: readProcessTableAsync, "ps"',
+  'packages/daemon/src/tui/mirror/runtime/host-local-tmux-adapter.ts: runTmux, "tmux"',
+];
+
+describe("a program with a time limit that the daemon doesn't wait for", () => {
+  it("runs through runProgram", { timeout: 60_000 }, () => {
+    const actual = productFiles().flatMap((file) =>
+      nodeTimeLimits(file, readFileSync(join(REPO, file), "utf8")),
+    );
+    const whatToDo = "Use runProgram of @tmux-ide/tmux-bridge, which fails at its limit.";
+    expect(startListProblems(NODE_LIMITS, actual, whatToDo).join("\n")).toBe("");
+  });
+
+  const IMPORT = `import { execFile, execFileSync } from "node:child_process";\n`;
+  it.each([
+    ["a call", 'execFile("ps", [], { timeout: 5 }, done)', 1],
+    ["a promise", 'promisify(execFile)("ps", [], { timeout: 5 })', 1],
+    ["a promise with a name", 'const run = promisify(execFile); run("ps", [], { timeout: 5 })', 1],
+    ["a short property", 'execFile("ps", [], { timeout }, done)', 1],
+    ["a call that waits", 'execFileSync("ps", [], { timeout: 5 })', 0],
+    ["no limit", 'execFile("ps", [], {}, done)', 0],
+    ["a limit of something else", 'execFile("ps", [], {}, done); wait({ timeout: 5 })', 0],
+  ])("is judged right: %s", (_, call, count) => {
+    expect(nodeTimeLimits("a.ts", `${IMPORT}function f() { ${call}; }`)).toHaveLength(count);
   });
 });
 

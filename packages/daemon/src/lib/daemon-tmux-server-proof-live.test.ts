@@ -17,6 +17,7 @@ import {
   createPinnedWorkspaceTmuxRunner,
   type WorkspacePaneTmuxAuthority,
 } from "./workspace-pane-creation.ts";
+import { sendSignal } from "../../test-support/process-signal.ts";
 
 const executablePath = realpathSync(execFileSync("which", ["tmux"], { encoding: "utf8" }).trim());
 let root: string;
@@ -39,7 +40,7 @@ const start = (): NativeTmuxServerIdentity => {
   return { pid: pid!, startTime: startTime! };
 };
 const gone = async (pid: string) => {
-  process.kill(Number(pid), "SIGKILL");
+  sendSignal(pid, "SIGKILL");
   await vi.waitFor(() => expect(() => process.kill(Number(pid), 0)).toThrow());
 };
 /** The daemon as it is once it took this server in. */
@@ -70,7 +71,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const pid of pids.splice(0))
     try {
-      process.kill(pid, "SIGKILL");
+      sendSignal(pid, "SIGKILL");
     } catch {
       // It ended.
     }

@@ -17,11 +17,8 @@ function fixture() {
     }
     throw new Error("unexpected command");
   };
-  const run = vi.fn(execute);
-  const runAsync = vi.fn(async (args: readonly string[]) =>
-    tmuxCommandsOf(args).map(execute).join(""),
-  );
-  const authority = new PaneSourceCredentialAuthority({ run, runAsync });
+  const run = vi.fn(async (args: readonly string[]) => tmuxCommandsOf(args).map(execute).join(""));
+  const authority = new PaneSourceCredentialAuthority({ run });
   let workspaces = [{ sessionName: "session" }];
   const discovery = new PaneSourceDiscovery(authority, () => workspaces);
   const pane = {
@@ -33,7 +30,6 @@ function fixture() {
   return {
     installed,
     run,
-    runAsync,
     authority,
     discovery,
     pane,
@@ -52,9 +48,9 @@ describe("trusted pane source discovery", () => {
     await f.discovery.prepare([f.pane], liveSignal());
     const first = f.installed.get("%1");
     expect(first).toBeTruthy();
-    expect(f.runAsync).toHaveBeenCalledTimes(2);
+    expect(f.run).toHaveBeenCalledTimes(2);
     await f.discovery.prepare([f.pane], liveSignal());
-    expect(f.runAsync).toHaveBeenCalledTimes(2);
+    expect(f.run).toHaveBeenCalledTimes(2);
     f.setRows([
       ["%1", "pane.one"],
       ["%2", "pane.two"],
@@ -73,34 +69,35 @@ describe("trusted pane source discovery", () => {
     );
     expect(f.installed.get("%2")).toBeTruthy();
     expect(f.installed.get("%1")).toBe(first);
-    expect(f.runAsync).toHaveBeenCalledTimes(4);
+    expect(f.run).toHaveBeenCalledTimes(4);
   });
   it("does not cache failure, and serializes concurrent minting", async () => {
     const f = fixture();
-    f.runAsync.mockRejectedValueOnce(new Error("transient"));
+    f.run.mockRejectedValueOnce(new Error("transient"));
     await expect(f.discovery.prepare([f.pane], liveSignal())).rejects.toThrow("transient");
     await Promise.all([
       f.discovery.prepare([f.pane], liveSignal()),
       f.discovery.prepare([f.pane], liveSignal()),
     ]);
-    expect(f.runAsync).toHaveBeenCalledTimes(3);
+    expect(f.run).toHaveBeenCalledTimes(3);
     expect(f.installed.get("%1")).toBeTruthy();
   });
   it("does not mint from an ambiguous alias or an untrusted credential", async () => {
     const f = fixture();
-    expect(f.authority.resolveBinding("forged", "session", "pane.one")).toBeNull();
+    expect(await f.authority.resolveBinding("forged", "session", "pane.one")).toBeNull();
     expect(f.run).not.toHaveBeenCalled();
     f.setAliases();
     await f.discovery.prepare([f.pane], liveSignal());
-    expect(f.runAsync).not.toHaveBeenCalled();
+    expect(f.run).not.toHaveBeenCalled();
     expect(f.installed.size).toBe(0);
   });
   it("a known token cannot trigger reconciliation for a different session or semantic claim", async () => {
     const f = fixture();
     await f.discovery.prepare([f.pane], liveSignal());
     const token = f.installed.get("%1");
-    expect(f.authority.resolveBinding(token, "other-session", "pane.one")).toBeNull();
-    expect(f.authority.resolveBinding(token, "session", "forged-pane")).toBeNull();
+    f.run.mockClear();
+    expect(await f.authority.resolveBinding(token, "other-session", "pane.one")).toBeNull();
+    expect(await f.authority.resolveBinding(token, "session", "forged-pane")).toBeNull();
     expect(f.run).not.toHaveBeenCalled();
   });
   it("empty adoption followed by a fresh binding lifetime retries reconciliation", async () => {
@@ -108,7 +105,7 @@ describe("trusted pane source discovery", () => {
     await f.discovery.prepare([f.pane], liveSignal());
     await f.discovery.prepare([], liveSignal());
     await f.discovery.prepare([{ ...f.pane, paneLifetimeId: "fresh-after-empty" }], liveSignal());
-    expect(f.runAsync).toHaveBeenCalledTimes(3);
+    expect(f.run).toHaveBeenCalledTimes(3);
   });
   it("a replacement lifetime is reconciled and the removed pane's token is rejected", async () => {
     const f = fixture();
@@ -119,13 +116,13 @@ describe("trusted pane source discovery", () => {
       [{ ...f.pane, runtimePaneId: "%2", paneLifetimeId: "replacement" }],
       liveSignal(),
     );
-    expect(f.authority.resolveBinding(previous, "session", "pane.one")).toBeNull();
+    expect(await f.authority.resolveBinding(previous, "session", "pane.one")).toBeNull();
     expect(f.installed.get("%2")).toBeTruthy();
   });
   it("retirement aborts a delayed inventory before it can install a grant", async () => {
     const f = fixture();
     let release!: (rows: string) => void;
-    f.runAsync.mockImplementationOnce(
+    f.run.mockImplementationOnce(
       () =>
         new Promise<string>((resolve) => {
           release = resolve;
@@ -137,6 +134,6 @@ describe("trusted pane source discovery", () => {
     release("%1\tpane.one\t");
     await expect(pending).rejects.toThrow();
     expect(f.installed.size).toBe(0);
-    expect(f.runAsync).toHaveBeenCalledTimes(1);
+    expect(f.run).toHaveBeenCalledTimes(1);
   });
 });

@@ -11,7 +11,7 @@ const daemon = {
   startedAt: "2026-08-04T11:59:00.000Z",
 };
 it("reads counters repeatedly without probing I/O or consuming admission", async () => {
-  const runTmux = vi.fn(() => {
+  const runTmux = vi.fn(async () => {
     throw new Error("must not probe");
   });
   const promotion = new WorkspacePromotionAuthority({

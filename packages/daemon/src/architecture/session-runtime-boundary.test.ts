@@ -147,7 +147,7 @@ describe("one SessionRuntime import DAG", () => {
 });
 
 describe("terminal inventory read boundary", () => {
-  it("keeps async discovery separate from synchronous attachment proof and mutation", async () => {
+  it("keeps the reads of the inventory apart from the commands of the attachments", async () => {
     const source = await readFile(
       join(REPO, "packages/daemon/src/terminal/attachments/native-runtime.ts"),
       "utf8",
@@ -156,19 +156,18 @@ describe("terminal inventory read boundary", () => {
     expect(source).toContain("this.runner = pinnedRunner(authority, execute");
     expect(source).toContain("this.readRunner = pinnedReadRunner(authority, executeRead)");
     expect(source).toContain(
-      "const executeRead = options.readCommandExecutor ?? defaultReadCommandExecutor",
+      "const executeRead = options.readCommandExecutor ?? defaultCommandExecutor",
     );
     expect(source).not.toContain("options.commandExecutor!(executable, argv, readOptions)");
-    expect(source).toContain("runner: this.runner");
     expect(source).toContain(
       "discoverWorkspaceRegistryTerminalInventory(this.#registry, this.readRunner, signal)",
     );
     const asyncExecutor = source.slice(
-      source.indexOf("function defaultReadCommandExecutor"),
+      source.indexOf("function defaultCommandExecutor"),
       source.indexOf("function pinnedRunner"),
     );
-    expect(asyncExecutor).toMatch(/\bexecFile\s*\(/u);
-    expect(asyncExecutor).not.toMatch(/\bexecFileSync\s*\(/u);
+    expect(asyncExecutor).toMatch(/\bchangeTmuxAsync\s*\(/u);
+    expect(asyncExecutor).not.toMatch(/\b(?:\w+Sync|\w+Tmux|runTmuxBinary)\s*\(/u);
     expect(source).not.toContain("#inventorySnapshot");
   });
 });

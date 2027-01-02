@@ -117,6 +117,7 @@ describe.skipIf(!hasTmux).sequential("semantic mutation production cutover, live
     let registry!: SessionRuntimeRegistry;
     registry = new SessionRuntimeRegistry({
       generation,
+      mirror: { executable: tmuxPath, socketPath, configFile: "/dev/null" },
       semanticMutations: {
         captureInteractionContext: testInteractionContext,
         ...testSessionKeys,
@@ -136,11 +137,15 @@ describe.skipIf(!hasTmux).sequential("semantic mutation production cutover, live
               expectedDaemonInstanceId: generation,
               intent,
             });
-          return authority.mutate({
-            operationId,
-            expectedDaemonInstanceId: generation,
-            intent,
-          });
+          const request = { operationId, expectedDaemonInstanceId: generation, intent };
+          // As the daemon does it.
+          if (intent.verb === "workspace.pane.select")
+            return authority.mutateWindowLink(request, (name, action) =>
+              registry.executeWindowLinkAction(name, action),
+            );
+          if (intent.verb === "workspace.pane.resize")
+            return authority.mutateResize(request, (name) => registry.paneResizeTransport(name));
+          return authority.mutate(request);
         },
         publishReceipt: (receipt) => {
           const published = {
@@ -228,26 +233,6 @@ describe.skipIf(!hasTmux).sequential("semantic mutation production cutover, live
     expect(created).toMatchObject({ ok: true, result: { outcome: "created" } });
     const createdPane = created.result?.resource as { semanticPaneId?: string };
     expect(createdPane.semanticPaneId).toMatch(/^pane\./u);
-    const inventory = run([
-      "list-panes",
-      "-s",
-      "-t",
-      `=${session}`,
-      "-F",
-      "#{session_name}\t#{@tmux_ide_pane_id}\t#{pane_id}\t#{window_id}",
-    ])
-      .trim()
-      .split("\n")
-      .map((row) => {
-        const [sessionName, semanticPaneId, runtimePaneId, windowId] = row.split("\t");
-        return {
-          sessionName: sessionName!,
-          semanticPaneId: semanticPaneId!,
-          runtimePaneId: runtimePaneId!,
-          windowId: windowId!,
-        };
-      });
-    expect(authority.adoptSessionPaneInventory(session, inventory)).toBe(true);
     const binding = new SessionRuntimeTransportBinder(registry).bind({
       transport: "pane-stream",
       transportLeaseId: randomUUID(),
@@ -258,6 +243,8 @@ describe.skipIf(!hasTmux).sequential("semantic mutation production cutover, live
       explicitAuthority: true,
     });
     expect(binding.requestAuthority("input")).not.toBeNull();
+    // As before a client opens a terminal: select and resize go over that connection.
+    await registry.prewarmSession(session);
     const authorityBeforeActions = binding.authoritySnapshot();
     const selectId = randomUUID();
     const selected = await post("workspace.pane.select", selectId, {
@@ -321,6 +308,7 @@ describe.skipIf(!hasTmux).sequential("semantic mutation production cutover, live
 
     const consumer = registry.connect(session, "command-center", `live:${randomUUID()}`);
     const lease = consumer.acquireController();
+    await registry.prewarmSession(session);
     const ids = Array.from({ length: 8 }, () => randomUUID());
     const intents: readonly SessionRuntimeSemanticIntent[] = [
       {

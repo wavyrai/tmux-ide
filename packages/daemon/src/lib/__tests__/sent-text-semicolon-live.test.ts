@@ -163,10 +163,6 @@ describe("a sent text", () => {
         socketSelector: { kind: "path", path: join(root, "s") },
       },
     });
-    const windowId = tmux("display-message", "-p", "-t", pane, "#{window_id}");
-    authority.adoptPaneInventory([
-      { sessionName: session, runtimePaneId: pane, windowId, semanticPaneId: "pane.target" },
-    ]);
     const request = (intent: Record<string, unknown>) => ({
       operationId: randomUUID(),
       expectedDaemonInstanceId: daemon,

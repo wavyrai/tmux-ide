@@ -1,4 +1,4 @@
-import { exactTarget, type ExactTarget } from "@tmux-ide/tmux-bridge/session-target";
+import { exactTargetAsync, type ExactTarget } from "@tmux-ide/tmux-bridge/session-target";
 
 /** tmux `-e` options that advertise RGB and the stable pane colour contract. */
 export const TMUX_TRUECOLOR_ENVIRONMENT_ARGS = [
@@ -30,15 +30,15 @@ export function tmuxTruecolorEnvironmentCommands(target: ExactTarget): readonly 
  * before creating a user pane so headless launchers cannot make interactive
  * agents monochrome. Existing processes are intentionally untouched.
  */
-export function prepareTmuxTruecolorEnvironment(
-  runTmux: (args: readonly string[]) => string,
+export async function prepareTmuxTruecolorEnvironmentAsync(
+  runTmux: (args: readonly string[]) => Promise<string>,
   sessionName: string,
-): void {
-  const target = exactTarget((args) => runTmux(args), sessionName);
+): Promise<void> {
+  const target = await exactTargetAsync((args) => runTmux(args), sessionName);
   // `-u` merely removes the session override, which exposes a dirty global
   // value again. `-r` records tmux's removal tombstone and strips the variable
   // from every child subsequently created in this session.
-  for (const args of tmuxTruecolorEnvironmentCommands(target)) runTmux(args);
+  for (const args of tmuxTruecolorEnvironmentCommands(target)) await runTmux(args);
 }
 
 /** Run a command from an existing shell without inheriting its NO_COLOR flag. */

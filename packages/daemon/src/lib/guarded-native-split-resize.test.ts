@@ -102,7 +102,7 @@ it("guards probe and effect on their own connections and validates readback", as
     "'tmux-ide-resize-split' '-t' '@3' '-s' '$7' '-E' 'abcd,9x3,0,0{4x3,0,0,1,4x3,5,0,2}' '-p' '0' '-a' 'cols' '-c' '5'",
   ]);
 });
-it.each(["lease", "owner", "epoch", "capability"] as const)(
+it.each(["lease", "promise", "owner", "epoch", "capability"] as const)(
   "refuses %s retirement between capability and dispatch",
   async (kind) => {
     const r = rig();
@@ -111,6 +111,7 @@ it.each(["lease", "owner", "epoch", "capability"] as const)(
       r.authorize.mockImplementation(() => {
         throw Error("revoked");
       });
+    if (kind === "promise") r.authorize.mockImplementation(async () => {});
     if (kind === "owner") r.replaceOwner();
     if (kind === "epoch") r.observer.nativeServerEpoch = operationId;
     if (kind === "capability") r.observer.ownedOperationSessionGuard = false;

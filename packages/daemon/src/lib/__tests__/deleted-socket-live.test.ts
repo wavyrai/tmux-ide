@@ -13,6 +13,7 @@ import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.
 import { createSessionCreationServer } from "../session-creation-server.ts";
 import { newSession, newSessionAsync } from "../tmux-client-execution.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+import { sendSignal } from "../../../test-support/process-signal.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 const OLD = new Date("2020-01-01T00:00:00Z");
@@ -48,7 +49,7 @@ describe
     });
     afterEach(() => {
       vi.unstubAllEnvs();
-      for (const pid of pids) process.kill(pid, "SIGTERM");
+      for (const pid of pids) sendSignal(pid, "SIGTERM");
       rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     });
 
@@ -61,7 +62,7 @@ describe
         `process ${pid} (tmux). To open its socket again, run "kill -USR1 ${pid}" in a terminal.`,
       );
       expect(existsSync(socket)).toBe(false);
-      process.kill(pid, "SIGUSR1");
+      sendSignal(pid, "SIGUSR1");
       return vi.waitFor(() => {
         create();
         expect(tmux(socket, "list-sessions", "-F", "#{pid} #{session_name}").split("\n")).toEqual([
@@ -95,7 +96,7 @@ describe
         pids.pop();
         rmSync(socket, { force: true });
       };
-      runner(args);
+      await runner(args);
       started();
       // The commands.
       newSession(server, () => server, args);

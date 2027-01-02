@@ -4,6 +4,7 @@ import { createConnection, type Socket } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnAgent } from "../control/lifecycle.ts";
 import { attachSession, createDetachedSession } from "./tmux-session-start.ts";
+import { sendSignal } from "../../test-support/process-signal.ts";
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 
@@ -31,7 +32,7 @@ describe.skipIf(!hasTmux).sequential("a session that a command makes", () => {
   });
   function wake() {
     for (const socket of waiting.splice(0)) socket.destroy();
-    if (paused !== null) process.kill(paused, "SIGCONT");
+    if (paused !== null) sendSignal(paused, "SIGCONT");
     paused = null;
   }
   afterEach(() => {
@@ -53,7 +54,7 @@ describe.skipIf(!hasTmux).sequential("a session that a command makes", () => {
     "%s leaves a server alone that refuses because it is busy",
     async (_, make) => {
       const [pid, socket] = [serverPid(), socketPath()];
-      process.kill(pid, "SIGSTOP");
+      sendSignal(pid, "SIGSTOP");
       paused = pid;
       let refused = false;
       while (!refused && waiting.length <= 128) {
@@ -90,7 +91,7 @@ describe.skipIf(!hasTmux).sequential("a session that a command makes", () => {
       await make();
       expect(sessions()).toEqual(["new"]);
       const pid = serverPid();
-      process.kill(pid, "SIGKILL");
+      sendSignal(pid, "SIGKILL");
       await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
       expect(existsSync(socket)).toBe(true);
       await make();

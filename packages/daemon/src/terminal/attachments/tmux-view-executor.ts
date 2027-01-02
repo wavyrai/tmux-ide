@@ -1,6 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { runTmux, TmuxError } from "@tmux-ide/tmux-bridge";
 import {
   TerminalAttachmentGeometryOwnershipSchemaZ,
   TerminalAttachmentViewerModeSchemaZ,
@@ -62,12 +61,12 @@ type TmuxAttachmentStandardCommandResult = Exclude<
   { readonly status: "variable-not-found" }
 >;
 
-/**
- * Synchronous by design. The final source proof, deadline decision, and tmux
- * process spawn must remain in one uninterrupted JavaScript critical section.
- */
+/** Asks tmux without blocking the daemon. No answer, or a cancelled question, is "failed". */
 export interface TmuxAttachmentCommandRunner {
-  readonly run: (command: TmuxArgvPlan) => TmuxAttachmentCommandResult;
+  readonly run: (
+    command: TmuxArgvPlan,
+    signal?: AbortSignal,
+  ) => TmuxAttachmentCommandResult | Promise<TmuxAttachmentCommandResult>;
 }
 
 export type TmuxAttachmentClientTransportOutcome =
@@ -171,7 +170,7 @@ export class TmuxAttachmentViewExecutorError extends Error {
 }
 
 export interface TmuxAttachmentViewExecutorOptions {
-  readonly runner?: TmuxAttachmentCommandRunner;
+  readonly runner: TmuxAttachmentCommandRunner;
   readonly clientTransport?: TmuxAttachmentClientTransport;
   readonly operationSerializer?: TmuxAttachmentOperationSerializer;
   readonly now?: () => number;
@@ -210,27 +209,6 @@ export class TmuxAttachmentOperationSerializer {
     return this.#tail;
   }
 }
-
-const productionRunner: TmuxAttachmentCommandRunner = {
-  run(command) {
-    try {
-      const stdout = runTmux(["-u", ...command.argv], {
-        encoding: "utf8",
-        maxBuffer: MAX_TMUX_OUTPUT_BYTES,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      return { status: "ok", stdout: String(stdout) };
-    } catch (error) {
-      if (error instanceof TmuxError && error.code === "SESSION_NOT_FOUND") {
-        return { status: "not-found" };
-      }
-      if (error instanceof TmuxError && error.code === "ENVIRONMENT_VARIABLE_NOT_FOUND") {
-        return { status: "variable-not-found" };
-      }
-      return { status: "failed" };
-    }
-  },
-};
 
 function tmux(argv: readonly string[]): TmuxArgvPlan {
   return { executable: "tmux", argv };
@@ -483,8 +461,8 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
   readonly #operationSerializer: TmuxAttachmentOperationSerializer;
   readonly #now: () => number;
 
-  constructor(options: TmuxAttachmentViewExecutorOptions = {}) {
-    this.#runner = options.runner ?? productionRunner;
+  constructor(options: TmuxAttachmentViewExecutorOptions) {
+    this.#runner = options.runner;
     this.#clientTransport = options.clientTransport ?? null;
     this.#operationSerializer =
       options.operationSerializer ?? new TmuxAttachmentOperationSerializer();
@@ -510,20 +488,20 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
     );
   }
 
-  #command(command: TmuxArgvPlan): TmuxAttachmentStandardCommandResult;
+  #command(command: TmuxArgvPlan): Promise<TmuxAttachmentStandardCommandResult>;
   #command(
     command: TmuxArgvPlan,
     options: { readonly allowVariableNotFound: true },
-  ): TmuxAttachmentCommandResult;
-  #command(
+  ): Promise<TmuxAttachmentCommandResult>;
+  async #command(
     command: TmuxArgvPlan,
     options: { readonly allowVariableNotFound?: boolean } = {},
-  ): TmuxAttachmentCommandResult {
+  ): Promise<TmuxAttachmentCommandResult> {
     if (command.executable !== "tmux") {
       throw new TmuxAttachmentViewExecutorError("invalid-request");
     }
     try {
-      const result = this.#runner.run({ executable: "tmux", argv: [...command.argv] });
+      const result = await this.#runner.run({ executable: "tmux", argv: [...command.argv] });
       if (result.status === "ok") boundedOutput(result.stdout);
       if (
         !["ok", "not-found", "variable-not-found", "failed"].includes(result.status) ||
@@ -592,8 +570,8 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
     }
   }
 
-  #viewExists(exactTarget: `=${string}`): boolean {
-    const result = this.#command(tmux(["has-session", "-t", exactTarget]));
+  async #viewExists(exactTarget: `=${string}`): Promise<boolean> {
+    const result = await this.#command(tmux(["has-session", "-t", exactTarget]));
     if (result.status === "not-found") return false;
     if (result.status === "failed") {
       throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
@@ -601,11 +579,11 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
     return true;
   }
 
-  #sessionMarker(sessionId: string): string | null {
+  async #sessionMarker(sessionId: string): Promise<string | null> {
     if (!RuntimeSessionIdSchemaZ.safeParse(sessionId).success) {
       throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
     }
-    const result = this.#command(
+    const result = await this.#command(
       tmux(["show-environment", "-t", sessionId, GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT]),
       { allowVariableNotFound: true },
     );
@@ -622,8 +600,10 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
     return rows[0]!.slice(assignmentPrefix.length);
   }
 
-  #marker(exactTarget: `=${string}`): string | null {
-    const result = this.#command(tmux(["list-panes", "-t", exactTarget, "-F", "#{session_id}"]));
+  async #marker(exactTarget: `=${string}`): Promise<string | null> {
+    const result = await this.#command(
+      tmux(["list-panes", "-t", exactTarget, "-F", "#{session_id}"]),
+    );
     if (result.status === "not-found") return null;
     if (result.status === "failed") {
       throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
@@ -639,8 +619,10 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
     return this.#sessionMarker(sessionIds[0]!);
   }
 
-  #windowIds(exactTarget: `=${string}`): readonly string[] | null {
-    const result = this.#command(tmux(["list-windows", "-t", exactTarget, "-F", "#{window_id}"]));
+  async #windowIds(exactTarget: `=${string}`): Promise<readonly string[] | null> {
+    const result = await this.#command(
+      tmux(["list-windows", "-t", exactTarget, "-F", "#{window_id}"]),
+    );
     if (result.status === "not-found") return null;
     if (result.status === "failed") {
       throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
@@ -664,13 +646,13 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
    * returned guard targets that pane (else the first pane). The guard `format`
    * is window-level and no longer gates on `window_panes == 1`.
    */
-  #viewServerGuard(
+  async #viewServerGuard(
     exactTarget: `=${string}`,
     expectedMarker: string,
     expectedWindowId: string,
     expectedPaneId?: string,
-  ): ViewServerGuard | null {
-    const result = this.#command(
+  ): Promise<ViewServerGuard | null> {
+    const result = await this.#command(
       tmux([
         "list-panes",
         "-t",
@@ -723,7 +705,7 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
       return null;
     }
     const sessionId = [...sessionIds][0]!;
-    if (this.#sessionMarker(sessionId) !== expectedMarker) return null;
+    if ((await this.#sessionMarker(sessionId)) !== expectedMarker) return null;
     const targetPaneId = expectedPaneId ?? paneIds[0]!;
     if (!paneIds.includes(targetPaneId)) return null;
     return {
@@ -735,20 +717,22 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
     };
   }
 
-  #guardedCleanup(cleanup: GuardedAttachmentCleanup): GuardedAttachmentCleanupResult {
+  async #guardedCleanup(
+    cleanup: GuardedAttachmentCleanup,
+  ): Promise<GuardedAttachmentCleanupResult> {
     const identity = parseCleanupIdentity(cleanup);
-    if (!this.#viewExists(identity.exactTarget)) return "absent";
-    const marker = this.#marker(identity.exactTarget);
+    if (!(await this.#viewExists(identity.exactTarget))) return "absent";
+    const marker = await this.#marker(identity.exactTarget);
     if (marker === null) {
-      return this.#viewExists(identity.exactTarget) ? "ownership-mismatch" : "absent";
+      return (await this.#viewExists(identity.exactTarget)) ? "ownership-mismatch" : "absent";
     }
     if (marker !== identity.markerValue) return "ownership-mismatch";
-    const windows = this.#windowIds(identity.exactTarget);
+    const windows = await this.#windowIds(identity.exactTarget);
     if (windows === null) return "absent";
     if (windows.length !== 1 || windows[0] !== cleanup.expectedWindowId) {
       return "topology-mismatch";
     }
-    const viewGuard = this.#viewServerGuard(
+    const viewGuard = await this.#viewServerGuard(
       identity.exactTarget,
       identity.markerValue,
       cleanup.expectedWindowId,
@@ -761,7 +745,7 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
     // queue above separately serializes every in-daemon manager/executor.
     let killed: TmuxAttachmentCommandResult;
     try {
-      killed = this.#command(
+      killed = await this.#command(
         tmux([
           "if-shell",
           "-F",
@@ -780,7 +764,7 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
       throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
     }
     if (boundedOutput(killed.stdout) === VIEW_PROOF_MISMATCH_SENTINEL) {
-      if (this.#marker(identity.exactTarget) !== identity.markerValue) {
+      if ((await this.#marker(identity.exactTarget)) !== identity.markerValue) {
         return "ownership-mismatch";
       }
       return "topology-mismatch";
@@ -788,7 +772,7 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
     return "cleaned";
   }
 
-  #sourceProofMatches(operation: GuardedAttachmentViewOperation): boolean {
+  async #sourceProofMatches(operation: GuardedAttachmentViewOperation): Promise<boolean> {
     const source = operation.source;
     if (
       !RuntimeSessionIdSchemaZ.safeParse(source.sessionId).success ||
@@ -799,7 +783,7 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
     ) {
       throw new TmuxAttachmentViewExecutorError("invalid-request");
     }
-    const result = this.#command(
+    const result = await this.#command(
       tmux([
         "list-panes",
         "-t",
@@ -847,13 +831,13 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
     );
   }
 
-  #viewMatchesPlan(plan: GroupedTmuxAttachmentPlan): ViewServerGuard | null {
+  async #viewMatchesPlan(plan: GroupedTmuxAttachmentPlan): Promise<ViewServerGuard | null> {
     const exactTarget = `=${plan.identity.viewSessionName}` as const;
-    if (!this.#viewExists(exactTarget)) return null;
-    if (this.#marker(exactTarget) !== plan.identity.markerValue) return null;
-    const windows = this.#windowIds(exactTarget);
+    if (!(await this.#viewExists(exactTarget))) return null;
+    if ((await this.#marker(exactTarget)) !== plan.identity.markerValue) return null;
+    const windows = await this.#windowIds(exactTarget);
     if (windows?.length !== 1 || windows[0] !== plan.identity.durableSource.windowId) return null;
-    const guard = this.#viewServerGuard(
+    const guard = await this.#viewServerGuard(
       exactTarget,
       plan.identity.markerValue,
       plan.identity.durableSource.windowId,
@@ -862,12 +846,12 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
     return guard?.paneId === plan.identity.durableSource.runtimePaneId ? guard : null;
   }
 
-  #runServerGuardedMutation(
+  async #runServerGuardedMutation(
     operation: GuardedAttachmentViewOperation,
     plan: GroupedTmuxAttachmentPlan,
     commands: readonly TmuxArgvPlan[],
     viewGuard: ViewServerGuard | null,
-  ): GuardedAttachmentViewOperationResult | Promise<GuardedAttachmentViewOperationResult> {
+  ): Promise<GuardedAttachmentViewOperationResult> {
     const mutation = tmuxCommandListString(commands);
     const viewGuardedMutation =
       operation.operation === "create"
@@ -895,7 +879,7 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
     if (operation.operation === "create") {
       let result: TmuxAttachmentCommandResult;
       try {
-        result = this.#command(guarded);
+        result = await this.#command(guarded);
       } catch {
         throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
       }
@@ -957,9 +941,9 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
     );
   }
 
-  #bestEffortRollbackCreate(plan: GroupedTmuxAttachmentPlan): void {
+  async #bestEffortRollbackCreate(plan: GroupedTmuxAttachmentPlan): Promise<void> {
     try {
-      this.#guardedCleanup({
+      await this.#guardedCleanup({
         exactViewSessionTarget: `=${plan.identity.viewSessionName}`,
         markerEnvironment: GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT,
         expectedMarkerValue: plan.identity.markerValue,
@@ -970,15 +954,15 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
     }
     try {
       // The cleanup above keeps a view without the source window in it.
-      this.#command(plan.create.endEmptyView);
+      await this.#command(plan.create.endEmptyView);
     } catch {
       // As above.
     }
   }
 
-  #executeGuardedViewOperation(
+  async #executeGuardedViewOperation(
     operation: GuardedAttachmentViewOperation,
-  ): GuardedAttachmentViewOperationResult | Promise<GuardedAttachmentViewOperationResult> {
+  ): Promise<GuardedAttachmentViewOperationResult> {
     const plan = canonicalPlanFor(operation);
     if (operation.operation !== "create" && !this.#clientTransport) {
       throw new TmuxAttachmentViewExecutorError("attachment-transport-unavailable");
@@ -986,29 +970,29 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
     let viewGuard: ViewServerGuard | null = null;
 
     if (operation.operation === "create") {
-      if (this.#viewExists(operation.exactViewSessionTarget)) {
+      if (await this.#viewExists(operation.exactViewSessionTarget)) {
         throw new TmuxAttachmentViewExecutorError("view-state-mismatch");
       }
     } else {
-      viewGuard = this.#viewMatchesPlan(plan);
+      viewGuard = await this.#viewMatchesPlan(plan);
       if (!viewGuard) throw new TmuxAttachmentViewExecutorError("view-state-mismatch");
     }
 
-    if (!this.#sourceProofMatches(operation)) return "source-proof-mismatch";
+    if (!(await this.#sourceProofMatches(operation))) return "source-proof-mismatch";
     if (this.#now() >= operation.deadline) return "lease-expired";
 
-    // The validated command call is immediate: there is no await between the
-    // proof/deadline decision above and spawning a single tmux command list.
+    // The validated command call is immediate: nothing is waited for between the
+    // deadline decision above and asking for a single tmux command list.
     // That server-side list repeats source proof (and, for attach/recover, view
     // proof) immediately before the selected mutation in the same queue.
     try {
       switch (operation.operation) {
         case "create":
-          return this.#runServerGuardedMutation(operation, plan, [plan.create.command], null);
+          return await this.#runServerGuardedMutation(operation, plan, [plan.create.command], null);
         case "attach":
-          return this.#runServerGuardedMutation(operation, plan, [plan.attach], viewGuard);
+          return await this.#runServerGuardedMutation(operation, plan, [plan.attach], viewGuard);
         case "recover":
-          return this.#runServerGuardedMutation(
+          return await this.#runServerGuardedMutation(
             operation,
             plan,
             [...plan.recover.reconcile, plan.recover.attach],
@@ -1016,16 +1000,16 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
           );
       }
     } catch (error) {
-      if (operation.operation === "create") this.#bestEffortRollbackCreate(plan);
+      if (operation.operation === "create") await this.#bestEffortRollbackCreate(plan);
       if (error instanceof TmuxAttachmentViewExecutorError) throw error;
       throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
     }
   }
 
-  #enumerateMarkedViews(
+  async #enumerateMarkedViews(
     prefix: typeof GROUPED_TMUX_VIEW_SESSION_PREFIX,
     markerEnvironment: typeof GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT,
-  ): readonly EnumeratedMarkedAttachmentView[] {
+  ): Promise<readonly EnumeratedMarkedAttachmentView[]> {
     if (
       prefix !== GROUPED_TMUX_VIEW_SESSION_PREFIX ||
       markerEnvironment !== GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT
@@ -1033,7 +1017,7 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
       throw new TmuxAttachmentViewExecutorError("invalid-request");
     }
     const separator = "|tmux-ide-view-field-v1|";
-    const result = this.#command(
+    const result = await this.#command(
       tmux(["list-sessions", "-F", `#{session_name}${separator}#{session_id}`]),
     );
     if (result.status === "not-found") return [];
@@ -1062,7 +1046,7 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
         throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
       }
       runtimeSessionIds.add(sessionId);
-      const rawMarker = this.#sessionMarker(sessionId);
+      const rawMarker = await this.#sessionMarker(sessionId);
       let markerValue: string | null = null;
       const markerMatch = rawMarker === null ? null : MarkerPattern.exec(rawMarker);
       if (rawMarker !== null && markerMatch) {
@@ -1089,7 +1073,7 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
 
     const enumerated: EnumeratedMarkedAttachmentView[] = [];
     for (const candidate of found.values()) {
-      const windowIds = this.#windowIds(candidate.identity.exactTarget);
+      const windowIds = await this.#windowIds(candidate.identity.exactTarget);
       if (windowIds === null) continue;
       enumerated.push({
         viewSessionName: candidate.identity.viewSessionName,

@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  interactionWaiter,
   tmuxInteractionWaitCommand,
   TmuxExternalInteractionObserver,
 } from "./tmux-external-interaction-observer.ts";
@@ -132,6 +133,57 @@ describe.skipIf(!hasTmux).sequential("tmux external interaction observer live", 
       controller.abort();
       await pending.catch(() => undefined);
     }
+  });
+
+  // tmux 3.7 gives the signal after that to the waiter that is gone (3.8 doesn't).
+  it("misses no interaction after a waiter that was stopped", async () => {
+    const root = mkdtempSync("/tmp/tmux-ide-stopped-waiter-");
+    roots.push(root);
+    const socketPath = join(root, "tmux.sock");
+    const executablePath = realpathSync(
+      execFileSync("which", ["tmux"], { encoding: "utf8" }).trim(),
+    );
+    const run = (args: readonly string[]) =>
+      execFileSync(executablePath, ["-S", socketPath, ...args], { encoding: "utf8" }).trim();
+    run(["-f", "/dev/null", "new-session", "-d", "-s", "project", "cat"]);
+    const wait = interactionWaiter(
+      { executablePath, socketSelector: { kind: "path", path: socketPath } },
+      "stopped-waiter",
+    );
+    const waiterRuns = () => spawnSync("pgrep", ["-f", `${socketPath} .*wait-for`]).status === 0;
+
+    for (let round = 0; round < 3; round += 1) {
+      // 3.8 keeps a signal that nobody took, so each round has its own.
+      const channel = `channel-${round}`;
+      const abort = new AbortController();
+      let over = false;
+      const stopped = wait(channel, abort.signal).then(() => (over = true));
+      await vi.waitFor(() => expect(waiterRuns()).toBe(true));
+      // Time for it to reach the server, which doesn't list its waiters.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(over).toBe(false);
+      abort.abort();
+      await stopped;
+      expect(waiterRuns()).toBe(false);
+
+      run(["set-option", "-g", tmuxInteractionOption("stopped-waiter"), "an event"]);
+      run(["wait-for", "-S", channel]);
+      const limit = AbortSignal.timeout(5_000);
+      await wait(channel, limit);
+      expect(limit.aborted).toBe(false);
+      expect(run(["show-options", "-gv", tmuxInteractionOption("stopped-waiter")])).toBe(
+        "an event",
+      );
+      run(["set-option", "-gu", tmuxInteractionOption("stopped-waiter")]);
+    }
+
+    // And a waiter that is there hears the signal.
+    const begun = Date.now();
+    const heard = wait("other", AbortSignal.timeout(10_000));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    run(["wait-for", "-S", "other"]);
+    await heard;
+    expect(Date.now() - begun).toBeLessThan(5_000);
   });
 
   it("automatically drains an even burst arriving while the previous batch is consumed", async () => {

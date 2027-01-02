@@ -30,6 +30,8 @@ import {
 } from "../../terminal/attachments/grouped-tmux.ts";
 import { startEmbeddedDaemon } from "../daemon-embed.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+import { endTestServer, testServer, type TestServer } from "../../../test-support/end-server.ts";
+import { sendSignal } from "../../../test-support/process-signal.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 
@@ -52,8 +54,8 @@ type Row = { state: string; reason?: string; serverId: string; generation: strin
 
 describe.skipIf(!executable).sequential("a start without tmux", { timeout: 90_000 }, () => {
   /** A machine of its own: home, sockets, and a `tmux` that writes down each call. */
-  function machine(kind: Kind) {
-    const root = mkdtempSync("/tmp/tmux-late-");
+  function machine(kind: Kind, word = "") {
+    const root = mkdtempSync(`/tmp/tmux-late-${word}`);
     const folder = join(root, `tmux-${process.getuid!()}`);
     const project = join(root, "project");
     for (const path of [folder, project]) mkdirSync(path, { mode: 0o700 });
@@ -108,23 +110,21 @@ exec '${executable}' "$@"
         env: { ...process.env, TMUX: "", TMUX_TMPDIR: root },
       }).stdout.trimEnd();
     const tmux = (...args: string[]) => tmuxAt(socket, ...args);
-    const pids: number[] = [];
+    const servers: TestServer[] = [];
     const waiting: Socket[] = [];
     let handle: Awaited<ReturnType<typeof startEmbeddedDaemon>> | null = null;
     onTestFinished(async () => {
       for (const client of waiting) client.destroy();
-      const signal = (name: NodeJS.Signals) => {
-        for (const pid of pids)
-          try {
-            process.kill(pid, name);
-          } catch {
-            // It ended.
-          }
-      };
-      signal("SIGCONT");
+      for (const { pid } of servers)
+        try {
+          sendSignal(pid, "SIGCONT");
+        } catch {
+          // It ended.
+        }
       await handle?.stop({ gracefulMs: 100 }).catch(() => undefined);
+      for (const server of servers) await endTestServer(server);
+      // One that the daemon started.
       tmux("kill-server");
-      signal("SIGTERM");
       _setDefaultWorkspaceRegistryForTests(null);
       apply(saved);
       rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
@@ -148,11 +148,11 @@ exec '${executable}' "$@"
         tmuxAt(path, "new-session", "-d", "-s", session, "exec sleep 300");
         const pid = Number(tmuxAt(path, "display-message", "-p", "#{pid}"));
         expect(pid).toBeGreaterThan(1);
-        pids.push(pid);
+        servers.push(testServer(pid));
         return pid;
       },
       async leaveFile() {
-        process.kill(this.startServer("crashed"), "SIGKILL");
+        sendSignal(this.startServer("crashed"), "SIGKILL");
         await vi.waitFor(() => expect(tmux("list-sessions")).toBe(""));
         expect(statSync(socket).isSocket()).toBe(true);
       },
@@ -170,7 +170,7 @@ exec '${executable}' "$@"
         throw new Error("the server's queue has no end");
       },
       wake(pid: number) {
-        process.kill(pid, "SIGCONT");
+        sendSignal(pid, "SIGCONT");
         for (const client of waiting) client.destroy();
       },
       async start(limitMs: number, options: { sessionName?: string } = {}) {
@@ -285,6 +285,24 @@ exec '${executable}' "$@"
   const replacements: boolean[] = [];
   const kinds = ["name", "path"] as const;
 
+  // Without -u and a locale, tmux writes that letter as "_", and no such file is there.
+  it.each(["a locale", "no locale"])(
+    "knows a server whose socket has an accent in its path, with %s",
+    async (locale) => {
+      for (const name of ["LANG", "LC_ALL", "LC_CTYPE"]) vi.stubEnv(name, undefined);
+      if (locale === "a locale") vi.stubEnv("LC_ALL", "en_US.UTF-8");
+      onTestFinished(() => void vi.unstubAllEnvs());
+      const own = machine("path", "w\u00f6rk-");
+      own.startServer("work");
+      await own.start(5_000);
+      await vi.waitFor(async () => expect((await own.list())[0]!.state).toBe("online"), {
+        timeout: 5_000,
+      });
+      expect(await own.proves()).toBe("live");
+      expect((await own.create()).error).toBeUndefined();
+    },
+  );
+
   describe.each(kinds)("with a socket %s", (kind) => {
     it.each(["no file", "a file that a crash left"])(
       "starts with %s, and takes in a tmux that starts later or again",
@@ -340,7 +358,7 @@ exec '${executable}' "$@"
         const view = groupedTmuxViewSessionName(id, 0);
         own.tmux("new-session", "-d", "-s", view, "exec sleep 300");
         own.tmux("set-environment", "-t", view, GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT, `v1:${id}:0`);
-        process.kill(pid, "SIGSTOP");
+        sendSignal(pid, "SIGSTOP");
         if (queue === "a full queue") await own.fillQueue();
         await own.start(6_000);
         // One question, and none about sessions or panes after it (#1257).
@@ -414,14 +432,14 @@ exec '${executable}' "$@"
 
     it("proves nothing while its server is frozen or has no socket file (#1268)", async () => {
       const { own, pid } = await taken();
-      process.kill(pid, "SIGSTOP");
+      sendSignal(pid, "SIGSTOP");
       expect(await own.proves()).toBeNull();
       own.wake(pid);
       await vi.waitFor(async () => expect(await own.proves()).toBe("live"), { timeout: 10_000 });
       unlinkSync(own.socket);
       expect(await own.proves()).toBeNull();
       // tmux makes its file again, and the daemon goes on with it.
-      process.kill(pid, "SIGUSR1");
+      sendSignal(pid, "SIGUSR1");
       await vi.waitFor(async () => expect(await own.proves()).toBe("live"), { timeout: 15_000 });
     });
 
@@ -431,7 +449,7 @@ exec '${executable}' "$@"
         const { own } = await taken();
         own.tmux("kill-server");
         const next = own.startServer("second");
-        process.kill(next, "SIGSTOP");
+        sendSignal(next, "SIGSTOP");
         if (queue === "a full queue") await own.fillQueue();
         expect(await own.proves()).toBeNull();
         own.wake(next);
@@ -558,7 +576,7 @@ exec '${executable}' "$@"
       const other = join(own.root, "other.sock");
       const elsewhere = own.startServer("elsewhere", other);
       expect(await own.join({ pid: elsewhere, socket: other })).toMatch(/different tmux server/u);
-      process.kill(second, "SIGSTOP");
+      sendSignal(second, "SIGSTOP");
       expect(await own.proves()).toBeNull();
       // Which of the two it says depends on which side gives up first.
       expect(await own.join()).toMatch(
@@ -582,7 +600,7 @@ exec '${executable}' "$@"
     const serverId = `tmux-server.${randomUUID().replaceAll("-", "")}`;
     saved.servers.push({ serverId, label: "Other", selector: { kind: "path", path: other } });
     writeFileSync(path!, JSON.stringify(saved));
-    process.kill(pid, "SIGSTOP");
+    sendSignal(pid, "SIGSTOP");
     await own.start(5_000);
     const byId = async () =>
       (await own.list("?reasons=1")).find((row) => row.serverId === serverId);
@@ -625,7 +643,7 @@ exec '${executable}' "$@"
       });
       return ((await response.json()) as { status: string }).status;
     };
-    process.kill(pid, "SIGSTOP");
+    sendSignal(pid, "SIGSTOP");
     expect(await open()).toBe("error");
     own.wake(pid);
     await vi.waitFor(async () => expect(await open()).toBe("issued"), { timeout: 10_000 });
@@ -636,7 +654,7 @@ exec '${executable}' "$@"
     await expect(own.start(5_000, { sessionName: "work" })).rejects.toThrow("does not exist");
     const pid = own.startServer("work");
     await expect(own.start(5_000, { sessionName: "missing" })).rejects.toThrow("does not exist");
-    process.kill(pid, "SIGSTOP");
+    sendSignal(pid, "SIGSTOP");
     await own.start(6_000, { sessionName: "work" });
     own.wake(pid);
   });

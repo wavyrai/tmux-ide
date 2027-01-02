@@ -5,6 +5,7 @@ import {
   type NativeSplitResizeRequest,
   type NativeSplitResizeResult,
 } from "../terminal/protocol/native-split-resize.ts";
+import { authorizeNow } from "./authorize-now.ts";
 import type { OwnerInteractionObservation } from "./owner-interaction-observation.ts";
 import {
   nativeOperationWrapperArgs,
@@ -42,13 +43,17 @@ function hasPane(tree: LayoutTreeNode, paneId: string): boolean {
 }
 
 /** No stock fallback, journal completion claim or retry. The owner must supply a
- * bounded synchronous raw pinned runner; it must not enqueue work after returning.
+ * bounded raw pinned runner that hands the command to tmux at once.
  * The native wrapper guards server/session/pane lifetimes, while the split child
  * atomically checks session membership and exact layout before changing geometry.
  * Successful readback still needs canonical publication before a GUI settles. */
 export function createGuardedNativeSplitResize(options: {
   readonly observation: () => Observation | null;
-  readonly runPinnedTmux: (args: readonly string[], options?: WorkspaceTmuxRunOptions) => string;
+  readonly runPinnedTmux: (
+    args: readonly string[],
+    signal: undefined,
+    options: WorkspaceTmuxRunOptions,
+  ) => string | Promise<string>;
 }) {
   return async (
     request: NativeSplitResizeRequest,
@@ -94,7 +99,7 @@ export function createGuardedNativeSplitResize(options: {
     if (!supported()) return { status: "refused", reason: "unsupported" };
     let mutationDispatched = false;
     let authorityRetired = false;
-    const result = await resizeNativeSplit(input, (command) => {
+    const result = await resizeNativeSplit(input, async (command) => {
       const probe = command.length === 2 && command[1] === "-V";
       const operationId = probe ? randomUUID() : captured.operationId;
       const args = [
@@ -111,14 +116,14 @@ export function createGuardedNativeSplitResize(options: {
       ];
       try {
         if (!supported()) throw new Error("Native owner retired");
-        captured.authorizeBeforeEffect();
+        authorizeNow(captured.authorizeBeforeEffect);
       } catch {
         authorityRetired = true;
         throw new Error("Split resize authority retired");
       }
-      // There is no await between final authorization and synchronous dispatch.
+      // Nothing waits between the final authorization and handing over the command.
       if (!probe) mutationDispatched = true;
-      const raw = options.runPinnedTmux(args, { preserveTrailingNewlines: true });
+      const raw = await options.runPinnedTmux(args, undefined, { preserveTrailingNewlines: true });
       if (Buffer.byteLength(raw, "utf8") > 16 * 1024 + 2050)
         throw new Error("Split resize response exceeds bounds");
       return decodeNativeOperationInvocation(raw, {

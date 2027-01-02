@@ -15,6 +15,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import type { CanonicalDaemonInfo } from "../canonical-daemon.ts";
+import { sendSignal } from "../../../test-support/process-signal.ts";
 
 const root = fileURLToPath(new URL("../../../../../", import.meta.url));
 const available = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
@@ -360,7 +361,7 @@ it
       const cleanupErrors: string[] = [];
       for (const pid of ownedDaemonPids) {
         try {
-          if (alive(pid)) process.kill(pid, "SIGTERM");
+          if (alive(pid)) sendSignal(pid, "SIGTERM");
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "ESRCH") cleanupErrors.push(String(error));
         }

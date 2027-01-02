@@ -19,6 +19,8 @@
  * tmux would keep all the pane ever prints for a client that never reads it.
  * The daemon continues a pane as soon as somebody opens it.
  */
+import { tmuxUnanswered } from "./tmux-unanswered.ts";
+
 type TmuxRun = (args: readonly string[]) => string | Promise<string>;
 
 /**
@@ -48,47 +50,44 @@ interface ControlClient {
   readonly shows: boolean;
 }
 
-/** Runs `respawn` (a `respawn-pane` argv for `paneId`); throws when tmux refuses it. */
+/** Runs `respawn` (a `respawn-pane` argv for `paneId`) and gives its output; throws when tmux refuses it. */
 export async function respawnPaneHeld(
   run: TmuxRun,
   paneId: string,
   respawn: readonly string[],
-): Promise<void> {
+): Promise<string> {
   /** Each held client, with what turns its output on; null for one that stays paused. */
   const held = new Map<string, "on" | "continue" | null>();
-  // Looks again after holding: a client may have come to the pane meanwhile.
-  for (let look = 0; look < 3; look += 1) {
-    let added = false;
-    for (const { name, hold, shows } of await controlClients(run, paneId)) {
-      if (held.has(name)) {
-        if (shows && held.get(name) === null) held.set(name, "continue");
-        continue;
-      }
-      const state = shows ? hold : "pause";
-      try {
-        await run(outputArgs(name, paneId, state));
-        held.set(name, shows ? RELEASE[state] : null);
-        added = true;
-      } catch {
-        // The client has gone, or this tmux can't hold a pane's output.
-      }
-    }
-    if (!added) break;
-  }
-  const releases = [...held].flatMap(([name, state]) =>
-    state ? [outputArgs(name, paneId, state)] : [],
-  );
+  const releases = () =>
+    [...held].flatMap(([name, state]) => (state ? [outputArgs(name, paneId, state)] : []));
   try {
-    await run([...respawn, ...releases.flatMap((args) => [";", ...args])]);
+    // Looks again after holding: a client may have come to the pane meanwhile.
+    for (let look = 0; look < 3; look += 1) {
+      let added = false;
+      for (const { name, hold, shows } of await controlClients(run, paneId)) {
+        if (held.has(name)) {
+          if (shows && held.get(name) === null) held.set(name, "continue");
+          continue;
+        }
+        const state = shows ? hold : "pause";
+        held.set(name, shows ? RELEASE[state] : null);
+        try {
+          await run(outputArgs(name, paneId, state));
+          added = true;
+        } catch (error) {
+          // It can still be held later: it is released below.
+          if (tmuxUnanswered(error)) throw error;
+          // The client has gone, or this tmux can't hold a pane's output.
+          held.delete(name);
+        }
+      }
+      if (!added) break;
+    }
+    return await run([...respawn, ...releases().flatMap((args) => [";", ...args])]);
   } catch (error) {
     // tmux stops a sequence at its first error: release whoever is still held.
-    for (const args of releases) {
-      try {
-        await run(args);
-      } catch {
-        // The client has gone.
-      }
-    }
+    // All at once: a tmux that doesn't answer takes the whole time limit for each.
+    await Promise.allSettled(releases().map(async (args) => run(args)));
     throw error;
   }
 }
@@ -107,7 +106,8 @@ async function controlClients(run: TmuxRun, paneId: string): Promise<ControlClie
       const [, session, hold, name] = CONTROL_CLIENT.exec(line.trim()) ?? [];
       return name ? [{ name, hold: hold as Hold, shows: sessions.has(session!) }] : [];
     });
-  } catch {
+  } catch (error) {
+    if (tmuxUnanswered(error)) throw error;
     // Without a list nobody is held.
     return [];
   }

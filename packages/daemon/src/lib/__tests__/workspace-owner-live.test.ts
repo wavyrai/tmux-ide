@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { fleetSessionIdForName } from "../../command-center/resources/fleet-catalog.ts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+import { sendSignal } from "../../../test-support/process-signal.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 // The run's tmux guard keeps named sockets in its own directory, so that is
@@ -180,7 +181,7 @@ describe
     it("works after the socket file was deleted and made again", async () => {
       const before = pid();
       unlinkSync(socketPathOf.value(name));
-      process.kill(before, "SIGUSR1");
+      sendSignal(before, "SIGUSR1");
       await vi.waitFor(() => expect(existsSync(socketPathOf.value(name))).toBe(true));
       server = await owned(server);
       expect(pid()).toBe(before);

@@ -12,6 +12,8 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+import { endTestServer, testServer, type TestServer } from "../../../test-support/end-server.ts";
+import { sendSignal } from "../../../test-support/process-signal.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 
@@ -29,6 +31,7 @@ describe
     const waiting: Socket[] = [];
     let handle: EmbeddedDaemonHandle | null = null;
     let serverPid = 0;
+    const servers: TestServer[] = [];
     let socketPath = "";
 
     const tmux = (...args: string[]) =>
@@ -93,29 +96,26 @@ describe
       );
       tmux("new-session", "-d", "-s", "work", "-c", root, "exec sleep 300");
       serverPid = Number(tmux("display-message", "-p", "#{pid}"));
+      servers.push(testServer(serverPid));
       socketPath = tmux("display-message", "-p", "#{socket_path}");
       if (problem === "deleted") {
         // The guard of these tests has to keep this away from the user's own folder.
         if (/^(?:\/private)?\/tmp\/tmux-\d+\//u.test(socketPath)) throw new Error(socketPath);
         rmSync(socketPath);
       } else {
-        process.kill(serverPid, "SIGSTOP");
+        sendSignal(serverPid, "SIGSTOP");
         await fillQueue();
       }
       handle = await startEmbeddedDaemon({ localBypassToken: ownerToken, silent: true });
     }, 60_000);
 
     afterAll(async () => {
-      if (serverPid) process.kill(serverPid, "SIGCONT");
+      if (serverPid) sendSignal(serverPid, "SIGCONT");
       for (const client of waiting) client.destroy();
       await handle?.stop({ gracefulMs: 100 }).catch(() => undefined);
+      for (const server of servers) await endTestServer(server);
+      // One that came in its place.
       spawnSync(executable, ["-L", socketName, "kill-server"], { stdio: "ignore" });
-      // A second server would leave the first one without a socket.
-      try {
-        if (serverPid) process.kill(serverPid, "SIGTERM");
-      } catch {
-        // It ended.
-      }
       _setDefaultWorkspaceRegistryForTests(null);
       for (const [key, value] of saved) {
         if (value === undefined) delete process.env[key];
@@ -129,8 +129,8 @@ describe
       if (problem === "deleted") {
         expect(existsSync(socketPath)).toBe(false);
         // What the message says that the person has to do.
-        process.kill(serverPid, "SIGUSR1");
-      } else process.kill(serverPid, "SIGCONT");
+        sendSignal(serverPid, "SIGUSR1");
+      } else sendSignal(serverPid, "SIGCONT");
       for (const client of waiting) client.destroy();
       const why =
         problem === "deleted"

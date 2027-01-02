@@ -9,9 +9,18 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./tmux-server-process.ts", () => ({ tmuxServerProcesses: { remember: mocks.remember } }));
 vi.mock("node:child_process", async (original) => ({
   ...(await original<typeof import("node:child_process")>()),
-  execFile: Object.assign(() => {}, {
-    [Symbol.for("nodejs.util.promisify.custom")]: mocks.execute,
-  }),
+  execFile: (
+    file: string,
+    args: string[],
+    options: object,
+    done: (error: unknown, stdout: string, stderr: string) => void,
+  ) => {
+    mocks.execute(file, args, options).then(
+      ({ stdout }: { stdout: string }) => done(null, stdout, ""),
+      (error: { stderr?: string }) => done(error, "", error.stderr ?? ""),
+    );
+    return {};
+  },
 }));
 vi.mock("./unix-socket-authority.ts", () => ({
   captureUnixSocketIdentity: mocks.capture,
@@ -45,6 +54,7 @@ describe("server probe ownership proof", () => {
       "-S",
       socket.path,
       "-N",
+      "-u",
       "display-message",
       "-p",
       "#{socket_path}|#{pid}|#{start_time}",
@@ -128,6 +138,7 @@ describe("server probe ownership proof", () => {
       "no-server",
     ],
   ])("says why a probe missed: %s", async (_label, error, failure) => {
+    const timer = vi.spyOn(globalThis, "setTimeout");
     mocks.execute.mockRejectedValue(error);
     const result = await createDiagnosedTmuxServerProbe(process.execPath)({
       kind: "path",
@@ -137,9 +148,8 @@ describe("server probe ownership proof", () => {
     expect(await createTmuxServerProbe(process.execPath)({ kind: "path", path: socket.path })).toBe(
       null,
     );
-    expect(mocks.execute.mock.calls[0]?.[2]).toMatchObject({
-      timeout: TMUX_SERVER_PROBE_TIMEOUT_MS,
-    });
+    expect(timer).toHaveBeenCalledWith(expect.any(Function), TMUX_SERVER_PROBE_TIMEOUT_MS);
+    timer.mockRestore();
   });
   it("reports unparsable output and a foreign socket as misses with a reason", async () => {
     const probe = createDiagnosedTmuxServerProbe(process.execPath);

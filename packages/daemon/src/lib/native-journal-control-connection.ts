@@ -1,4 +1,5 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { openTmuxPipes } from "@tmux-ide/tmux-bridge";
 import { tmuxClientEnvironment } from "./tmux-client-execution.ts";
 import { isAbsolute } from "node:path";
 import {
@@ -68,13 +69,14 @@ export class NativeJournalControlConnection {
     )
       throw new Error("Invalid native journal socket authority");
     const lines = await this.#receive(0, 2, signal, () => {
-      const child = spawn(
-        this.#authority.executablePath,
-        ["-N", "-C", selector.kind === "path" ? "-S" : "-L", address, "tmux-ide-events", "-P"],
+      const executable = this.#authority.executablePath;
+      const child = openTmuxPipes(
         {
-          stdio: ["pipe", "pipe", "pipe"],
-          env: tmuxClientEnvironment(process.env, this.#authority.executablePath),
+          executable,
+          environment: tmuxClientEnvironment(process.env, executable),
+          select: [selector.kind === "path" ? "-S" : "-L", address],
         },
+        ["-C", "tmux-ide-events", "-P"],
       );
       this.#process = child;
       this.#exited = new Promise((resolve) => {

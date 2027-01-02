@@ -102,6 +102,10 @@ export interface AddWorkspaceInput {
   persistence?: "durable" | "volatile";
 }
 
+export type WorkspaceConfigFacts = Partial<
+  Pick<Workspace, "ideConfigPath" | "configKind" | "configPath" | "hasWorkspaceConfig">
+>;
+
 export class WorkspaceAlreadyExistsError extends Error {
   readonly code = "ALREADY_EXISTS";
   constructor(name: string) {
@@ -217,14 +221,21 @@ export class WorkspaceRegistry {
     return this.volatileNames.has(name);
   }
 
-  /** Commit explicit user intent without replacing a discovered identity. */
-  persist(name: string): Workspace {
-    const workspace = this.get(name);
-    if (!workspace) throw new WorkspaceNotFoundError(name);
-    if (!this.volatileNames.delete(name)) return workspace;
+  /**
+   * Commit explicit user intent without replacing a discovered identity.
+   * `config` is what the catalog couldn't know; a saved workspace keeps its own.
+   */
+  persist(name: string, config?: WorkspaceConfigFacts): Workspace {
+    const found = this.get(name);
+    if (!found) throw new WorkspaceNotFoundError(name);
+    if (!this.volatileNames.delete(name)) return found;
+    const previous = this.workspaces;
+    const workspace = config ? { ...found, ...config } : found;
+    this.workspaces = previous.map((w) => (w === found ? workspace : w));
     try {
       this.writeDisk();
     } catch (error) {
+      this.workspaces = previous;
       this.volatileNames.add(name);
       throw error;
     }

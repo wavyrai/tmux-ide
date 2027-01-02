@@ -35,7 +35,10 @@ import { createOwnedViewerAdapterFactory } from "./owned-viewer-factory.ts";
 import { publishOwnerInteractionReceipt } from "./interaction-receipt-publication.ts";
 import { createAuthoredNativeCommandRunner } from "./authored-native-command-runner.ts";
 import { createPaneTmux } from "./pane-tmux.ts";
-import type { AuthoredExecutionContext } from "../terminal/session-runtime/semantic-mutation-executor.ts";
+import type {
+  AuthoredExecutionContext,
+  AuthorizeBeforeEffect,
+} from "../terminal/session-runtime/semantic-mutation-executor.ts";
 import { AuthoredNativeReceiptEnricher } from "./authored-native-receipt-staging.ts";
 import {
   OwnerInteractionObservation,
@@ -77,7 +80,7 @@ import { startOwnedEmbeddedDaemon } from "./embedded-daemon-lifecycle.ts";
  * embedders such as Electron's main process.
  */
 
-import { execFileSync } from "node:child_process";
+import { readTmuxVersion } from "@tmux-ide/tmux-bridge";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { createRuntimeTraceWriter } from "./runtime-trace-writer.ts";
@@ -158,16 +161,16 @@ import {
 import {
   readLiveSessionSummariesOf,
   readSessionsOf,
-  readAdoptedFleet,
+  readAdoptedFleetAsync,
   type FleetSessionFacts,
   type SessionsReader,
 } from "../command-center/discovery.ts";
-import { readCatalogFleet } from "./catalog-fleet-read.ts";
 import { WorkspaceOpenAuthority, WorkspaceOpenError } from "./workspace-open.ts";
 import { WorkspacePromotionAuthority, WorkspacePromotionError } from "./workspace-promotion.ts";
 import { WorkspaceOpenHandoffCoordinator } from "./workspace-open-handoff.ts";
 import { FleetLifecycleAuthority } from "./fleet-lifecycle-authority.ts";
 import { createSessionCreationServer } from "./session-creation-server.ts";
+import { sessionTmuxRun } from "./tmux-unanswered.ts";
 import { AppWindowMutationAuthority } from "./app-window-mutation.ts";
 import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts";
 import { replaceOtherUpdater } from "./chrome-updater-owner.ts";
@@ -995,9 +998,7 @@ async function startHttpServer({
   paneStreamRuntime: PaneStreamRuntime;
   catalogLiveSessions: () => ReturnType<typeof readLiveSessionSummariesOf>;
   readSessions: SessionsReader;
-  catalogFleet: () =>
-    | ReturnType<typeof readAdoptedFleet>
-    | Promise<ReturnType<typeof readAdoptedFleet>>;
+  catalogFleet: () => FleetSessionFacts[] | null | Promise<FleetSessionFacts[] | null>;
   fleetPreviewCapture: (
     liveSessionId: string,
     signal?: AbortSignal,
@@ -1347,7 +1348,7 @@ async function startEmbeddedDaemonGeneration(
     useDaemonTmuxServer(tmuxAuthority);
     acceptProjectStarts();
     requireSupportedTmuxVersion(
-      execFileSync(tmuxAuthority.executablePath, ["-V"], { encoding: "utf8", timeout: 3000 }),
+      readTmuxVersion({ executable: tmuxAuthority.executablePath, environment: process.env }),
     );
     const readTeamMemberships = createClaudeTeamMembershipReader(
       join(resolveRuntimeNamespace().claudeDir, "teams"),
@@ -1369,6 +1370,7 @@ async function startEmbeddedDaemonGeneration(
     const fleetFactsTmuxRunner = initialNativeServerIdentity
       ? createServerGenerationFencedTmuxAsyncRunner(tmuxAuthority, initialNativeServerIdentity)
       : createPinnedWorkspaceTmuxAsyncRunner(tmuxAuthority);
+    const fencedTmuxAsyncRunner = sessionMutationFence.wrapAsync(fleetFactsTmuxRunner);
     // Where the event reader reads. It follows the daemon's own server (#1125).
     let eventsServer: Pick<BuiltTmuxServerOwner["tmux"], "runAsync"> & {
       readonly identity: BuiltTmuxServerOwner["tmux"]["identity"] | undefined;
@@ -1417,8 +1419,7 @@ async function startEmbeddedDaemonGeneration(
         : { status: "unavailable", detail: "tmux did not answer at the start" },
     );
     const paneSourceCredentials = new PaneSourceCredentialAuthority({
-      run: (args) => nativeGenerationTmuxRunner(args),
-      runAsync: (args, signal, options) => fleetFactsTmuxRunner(args, signal, options),
+      run: fleetFactsTmuxRunner,
     });
     const sourceDiscovery = new PaneSourceDiscovery(paneSourceCredentials, () =>
       workspaceRegistry.list(),
@@ -1469,7 +1470,9 @@ async function startEmbeddedDaemonGeneration(
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
       tmuxAuthority,
-      io: { runTmux: nativeGenerationTmuxRunner },
+      io: {
+        runTmux: sessionTmuxRun(fencedTmuxAsyncRunner, sessionReads.signal),
+      },
     });
     // Agent chats as tmux panes (#893). Chats whose panes survived the last
     // daemon come back here, dormant until their next prompt.
@@ -1484,22 +1487,22 @@ async function startEmbeddedDaemonGeneration(
       // Without a server yet, onDefaultServerOwner below gives the chats theirs.
       ...(initialNativeServerIdentity
         ? {
-            run: nativeGenerationTmuxRunner,
+            run: (args, signal) => fleetFactsTmuxRunner(args, signal),
             serverIdentity: chatServerIdentity(initialNativeServerIdentity),
           }
         : { run: null }),
-      // The same server, without blocking.
-      runAsync: (args, signal) => fleetFactsTmuxRunner(args, signal),
       workspaces: workspaceRegistry,
       ...(opts.chatPlaceholderCli && { cli: opts.chatPlaceholderCli }),
       log: (message) => logger.warn("chat", message),
     });
     startedChats = chatRuntime;
-    const sessionCreationServer = createSessionCreationServer(tmuxAuthority);
+    const sessionCreationServer = createSessionCreationServer(tmuxAuthority, {
+      signal: sessionReads.signal,
+    });
     if (initialNativeServerIdentity)
       sessionCreationServer.use({
         identity: initialNativeServerIdentity,
-        run: nativeGenerationTmuxRunner,
+        runAsync: fleetFactsTmuxRunner,
       });
     let ownServerRemoved = (): boolean => false;
     // Both follow the daemon's own server; each operation stays on one (#1149).
@@ -1557,10 +1560,12 @@ async function startEmbeddedDaemonGeneration(
       productVersion,
       startedAt,
       registry: workspaceRegistry,
-      runTmux: nativeGenerationTmuxRunner,
+      runTmux: sessionTmuxRun(fleetFactsTmuxRunner, sessionReads.signal),
       sessionServer: () => sessionCreationServer.runner(),
       readFleet: () =>
-        readAdoptedFleet(workspaceRegistry, (args) => catalogTmuxRunner(args, { inventory: true })),
+        readAdoptedFleetAsync(workspaceRegistry, (args) =>
+          catalogTmuxAsyncRunner(args, sessionReads.signal, { inventory: true }),
+        ),
     });
     const appWindowMutation = new AppWindowMutationAuthority({
       daemonInstanceId: instanceId,
@@ -1579,7 +1584,6 @@ async function startEmbeddedDaemonGeneration(
       ...(initialTmuxProof
         ? {
             io: {
-              runTmux: nativeGenerationTmuxRunner,
               paneTmux,
               runAuthoredNative: async (request) => authoredNativeRunner?.(request) ?? null,
             },
@@ -1702,7 +1706,7 @@ async function startEmbeddedDaemonGeneration(
     const defaultSessionCreator = createNativeTmuxSessionCreator({
       generation: instanceId,
       registry: workspaceRegistry,
-      run: nativeGenerationTmuxRunner,
+      run: fleetFactsTmuxRunner,
       assertOpen: () => {
         if (serverOwners?.defaultRetired) throw new Error("Default tmux owner is retired");
       },
@@ -1746,9 +1750,9 @@ async function startEmbeddedDaemonGeneration(
       const executeRuntimeIntent = (
         operationId: string,
         intent: SessionRuntimeSemanticIntent,
-        timing?: Parameters<typeof workspaceMultiplexer.mutate>[1],
+        timing?: Parameters<typeof workspaceMultiplexer.mutateWindowLink>[2],
         execution?: AuthoredExecutionContext,
-        authorizeBeforeEffect?: () => void,
+        authorizeBeforeEffect?: AuthorizeBeforeEffect,
         signal?: AbortSignal,
       ) => {
         if (intent.verb === "workspace.window.split.resize") {
@@ -1760,7 +1764,7 @@ async function startEmbeddedDaemonGeneration(
               resolveSession: (name) => workspaceRegistry.get(name)?.sessionName ?? null,
               runNative: createGuardedNativeSplitResize({
                 observation: () => observationSelector,
-                runPinnedTmux: nativeGenerationTmuxRunner,
+                runPinnedTmux: fencedTmuxAsyncRunner,
               }),
             },
             operationId,
@@ -1806,7 +1810,6 @@ async function startEmbeddedDaemonGeneration(
         }
         return workspaceMultiplexer.mutate(
           { operationId, expectedDaemonInstanceId: instanceId, intent },
-          timing,
           { authorize: authorizeBeforeEffect, signal },
         );
       };
@@ -1909,14 +1912,14 @@ async function startEmbeddedDaemonGeneration(
           splitLayoutEpoch: () => observationSelector?.nativeServerEpoch ?? null,
           splitLayoutPrepare: createNativeSplitReadiness({
             observation: () => observationSelector ?? null,
-            runPinnedTmux: nativeGenerationTmuxRunner,
+            runPinnedTmux: fencedTmuxAsyncRunner,
           }),
           splitLayoutCapability: createNativeSplitCapabilityProbe({
             observation: () => observationSelector ?? null,
-            runPinnedTmux: nativeGenerationTmuxRunner,
+            runPinnedTmux: fencedTmuxAsyncRunner,
           }),
           splitLayoutStock: createStockSplitProbe({
-            runPinnedTmux: nativeGenerationTmuxRunner,
+            runPinnedTmux: fencedTmuxAsyncRunner,
           }),
           createOwnedViewerAdapter: () => ownedViewerFactory?.(),
           nativeServerIdentity: initialNativeServerIdentity,
@@ -2023,7 +2026,6 @@ async function startEmbeddedDaemonGeneration(
         resolveInteractionEndpoint: (workspaceName, semanticPaneId) =>
           interactionEvidence?.captureAuthoredEndpoint(workspaceName, semanticPaneId) ?? null,
         onInventory: async (snapshot, signal) => {
-          workspaceMultiplexer.adoptPaneInventory(snapshot.panes);
           interactionEvidence?.adoptInventory(snapshot.panes);
           await sourceDiscovery.prepare(
             snapshot.panes.map((pane) => ({
@@ -2040,7 +2042,6 @@ async function startEmbeddedDaemonGeneration(
           );
         },
         onSessionInventory: async (sessionName, snapshot, signal) => {
-          workspaceMultiplexer.adoptSessionPaneInventory(sessionName, snapshot?.panes ?? []);
           interactionEvidence?.adoptSessionInventory(sessionName, snapshot?.panes ?? []);
           if (snapshot)
             await sourceDiscovery.prepare(
@@ -2150,18 +2151,19 @@ async function startEmbeddedDaemonGeneration(
         registry: sessionRuntimeRegistry,
         resolveSession: (workspaceName) =>
           workspaceRegistry.get(workspaceName)?.sessionName ?? null,
-        resolvePaneSourceBinding: (credential, resolvedSession, claimedSource) => {
-          const grant = paneSourceCredentials.resolveBinding(
+        resolvePaneSource: async (credential, resolvedSession, claimedSource) => {
+          const grant = await paneSourceCredentials.resolveBinding(
             credential,
             resolvedSession,
             claimedSource,
           );
-          return grant && interactionEvidence
-            ? interactionEvidence.captureSourceBinding(grant)
-            : null;
+          return (
+            grant && {
+              semanticPaneId: grant.semanticPaneId,
+              binding: interactionEvidence?.captureSourceBinding(grant) ?? null,
+            }
+          );
         },
-        resolvePaneSourceCredential: (credential, resolvedSession, claimedSource) =>
-          paneSourceCredentials.resolve(credential, resolvedSession, claimedSource),
       });
       const actionBackend = {
         mutate: withSessionNames(
@@ -2196,10 +2198,9 @@ async function startEmbeddedDaemonGeneration(
           // A client can be waiting for its answer.
           requestFleetFactsRead();
           sessionCreationServer.use(tmux);
-          chatRuntime?.useServer({
+          void chatRuntime?.useServer({
             identity: chatServerIdentity(tmux.identity),
-            run: tmux.run,
-            runAsync: (args, signal) => tmux.runAsync(args, signal),
+            run: (args, signal) => tmux.runAsync(args, signal),
             workspaces: { get: (name) => discovered.get(name) ?? workspaceRegistry.get(name) },
           });
         },
@@ -2287,15 +2288,17 @@ async function startEmbeddedDaemonGeneration(
           },
           submitAutomationIntent: (operationId, intent, authority) =>
             sessionRuntimeRegistry!.submitAutomationIntent(operationId, intent, authority),
-          resolveInteractionSource: (credential, workspaceName, claimedSemanticPaneId) => {
+          resolveInteractionSource: async (credential, workspaceName, claimedSemanticPaneId) => {
             const session = workspaceRegistry.get(workspaceName)?.sessionName;
             if (!session || !interactionEvidence) return null;
-            const grant = paneSourceCredentials.resolveBinding(
+            const grant = await paneSourceCredentials.resolveBinding(
               credential,
               session,
               claimedSemanticPaneId,
             );
-            return grant ? interactionEvidence.captureSourceBinding(grant) : null;
+            return grant && interactionEvidence
+              ? interactionEvidence.captureSourceBinding(grant)
+              : null;
           },
           interactionReceipts,
           resolveNativeSurfaceContext: createNativeSurfaceContextResolver({
@@ -2594,18 +2597,10 @@ async function startEmbeddedDaemonGeneration(
                 ) ?? null)
               : null;
           const epoch = () => observationSelector?.nativeServerEpoch ?? null;
-          // Same pinned server generation either way. Outside a session
-          // mutation the read must not block the event loop: every concurrent
-          // catalog request queued behind its spawnSync (#709). Inside one,
-          // keep the fenced synchronous runner the mutation relies on.
-          const fleet = await readCatalogFleet(
+          // Inside a session mutation the fence checks that session with each read.
+          const fleet = await readAdoptedFleetAsync(
             workspaceRegistry,
-            {
-              fence: sessionMutationFence,
-              fencedSync: (args) => nativeGenerationTmuxRunner(args, { inventory: true }),
-              generationFencedAsync: (args) =>
-                fleetFactsTmuxRunner(args, undefined, { inventory: true }),
-            },
+            (args) => fencedTmuxAsyncRunner(args, undefined, { inventory: true }),
             endpoint,
             epoch,
           );
@@ -2870,7 +2865,7 @@ async function startEmbeddedDaemonGeneration(
               workspaceRegistry.list().map((workspace) => workspace.sessionName),
             reconcileCredentials: async (workspaceSession, signal) => {
               try {
-                await paneSourceCredentials.reconcileSessionAsync(workspaceSession, signal);
+                await paneSourceCredentials.reconcileSession(workspaceSession, signal);
               } catch (error) {
                 // Registry/session races are idempotent; transport/resource
                 // failures must escape so this state is retried next cycle.

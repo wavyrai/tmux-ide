@@ -1,4 +1,9 @@
-import { execFile, execFileSync, spawn, type ExecFileSyncOptions } from "node:child_process";
+import {
+  execFileSync,
+  spawn,
+  type ChildProcessWithoutNullStreams,
+  type ExecFileSyncOptions,
+} from "node:child_process";
 import { TmuxError } from "./errors.ts";
 import { tmuxArguments } from "./literal-argument.ts";
 import {
@@ -13,11 +18,12 @@ import {
   type RefusalProbe,
 } from "./refused-socket.ts";
 import { classifyTmuxError, logTmuxCommand } from "./runner.ts";
+import { runProgram, type ProgramError } from "./run-program.ts";
 import { inTurn, value, withoutWaiting, type Steps } from "./steps.ts";
 
 /**
  * The one entry that starts tmux (#1198). Every call names its server, ends
- * within a limit, and fails with a `TmuxError`.
+ * within a limit unless its comment says otherwise, and fails with a `TmuxError`.
  *
  * Two rules for callers. A call that ran into its limit never means "not
  * there": ask with {@link askTmux} when that matters. And a change that ran
@@ -54,23 +60,46 @@ interface Limit {
 /** What a tmux before 3.2 says to `-N`. */
 const NO_SUCH_OPTION = /option -- '?N\b/u;
 
-/** What the program itself says, such as "tmux 3.4", or null. Only after a failure: it is a call more. */
-export function tmuxProgramVersion({ executable, environment }: TmuxServer): string | null {
+/** The program alone: its version is asked without a server. */
+type TmuxProgram = Omit<TmuxServer, "select">;
+
+const VERSION = ["-V"];
+const VERSION_LIMIT_MS = 3_000;
+
+/** What the program itself says, such as "tmux 3.4". */
+export function readTmuxVersion(
+  program: TmuxProgram,
+  { limitMs = VERSION_LIMIT_MS }: Limit = {},
+): string {
   try {
-    return execFileSync(executable, ["-V"], {
-      env: environment,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 2_000,
-      killSignal: "SIGKILL",
+    return execFileSync(program.executable, VERSION, {
+      ...callOptions(program, limitMs),
+      stdio: ["ignore", "pipe", "pipe"],
     }).trim();
+  } catch (error) {
+    throw startError(program, VERSION, limitMs, error);
+  }
+}
+
+/** {@link readTmuxVersion} without holding up the process: for the daemon. */
+export function readTmuxVersionAsync(
+  program: TmuxProgram,
+  { limitMs = VERSION_LIMIT_MS }: Limit = {},
+): Promise<string> {
+  return started(program, VERSION, VERSION, limitMs).then((version) => version.trim());
+}
+
+/** {@link readTmuxVersion}, or null. Only after a failure: it is a call more. */
+export function tmuxProgramVersion(program: TmuxProgram): string | null {
+  try {
+    return readTmuxVersion(program, { limitMs: 2_000 });
   } catch {
     return null;
   }
 }
 
 /** Which tmux it is, and what to do. */
-function tooOldMessage(server: TmuxServer): string {
+function tooOldMessage(server: TmuxProgram): string {
   const version = tmuxProgramVersion(server) ?? "an old tmux";
   return [
     `${server.executable} is ${version}, and tmux-ide needs tmux 3.7 or newer.`,
@@ -90,33 +119,55 @@ function commandLine(server: TmuxServer, args: readonly string[], own: readonly 
 
 /** What went wrong, from Node's error. The command's arguments stay out of the message. */
 function startError(
-  server: TmuxServer,
+  server: TmuxProgram,
   args: readonly string[],
   limitMs: number,
   error: unknown,
 ): TmuxError {
-  const name = commandName(args);
-  const { code, killed, stderr } = error as { code?: unknown; killed?: unknown; stderr?: unknown };
+  // For a version, which program it is says the most.
+  const name = args === VERSION ? `${server.executable} -V` : commandName(args);
+  const { code, stopped, signal, stderr } = error as {
+    code?: unknown;
+    stopped?: unknown;
+    signal?: unknown;
+    stderr?: unknown;
+  };
   if (code === "ENOBUFS" || code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
-    return new TmuxError(`${name} gave more than 1 MiB of output`, "TMUX_OUTPUT_TOO_LARGE", {
+    return new TmuxError(`${name} gave too much output`, "TMUX_OUTPUT_TOO_LARGE", {
       cause: error,
     });
-  if (code === "ETIMEDOUT" || killed === true)
+  if (code === "ETIMEDOUT" || stopped === "limit")
     return new TmuxError(`${name} did not answer within ${limitMs / 1000} s`, "TMUX_TIMEOUT", {
       cause: error,
     });
-  if (code === "ENOENT")
-    return new TmuxError("The tmux program was not found", "TMUX_NOT_FOUND", { cause: error });
+  if (code === "ENOENT") {
+    // The system says the same for a script whose first line names a program that isn't there.
+    const missing =
+      args === VERSION
+        ? `${server.executable} was not found, or it is a script and the program that runs it was not`
+        : "The tmux program was not found";
+    return new TmuxError(missing, "TMUX_NOT_FOUND", { cause: error });
+  }
   const said = String(stderr ?? "").trim();
-  if (NO_SUCH_OPTION.test(said))
+  // The message for that asks the version, so a failed question for it must not come here.
+  if (args !== VERSION && NO_SUCH_OPTION.test(said))
     return new TmuxError(tooOldMessage(server), "TMUX_TOO_OLD", { cause: error });
-  if (!said) return new TmuxError(`${name} failed`, "TMUX_ERROR", { cause: error });
+  if (!said) {
+    // Text is the system's code, for a program that it can't start. A number is the program's own.
+    const why =
+      typeof code === "string"
+        ? `: the system could not start it (${code})`
+        : signal
+          ? `: ${String(signal)} ended it`
+          : "";
+    return new TmuxError(`${name} failed${why}`, "TMUX_ERROR", { cause: error });
+  }
   return new TmuxError(`${name} failed: ${said}`, classifyTmuxError(error).code, { cause: error });
 }
 
 const readable = (mayStartServer: boolean) => (mayStartServer ? ["-u"] : ["-N", "-u"]);
 
-const callOptions = (server: TmuxServer, limitMs: number) => ({
+const callOptions = (server: TmuxProgram, limitMs: number) => ({
   env: server.environment,
   encoding: "utf8" as const,
   maxBuffer: MAX_OUTPUT,
@@ -178,23 +229,73 @@ export function changeTmux(
   }
 }
 
-/** {@link changeTmux}, or a question, without holding up the process. A refusal isn't explained. */
+interface AsyncOptions extends Limit {
+  readonly mayStartServer?: boolean;
+  /** Stops the client. As after a limit, tmux can still carry out a change. */
+  readonly signal?: AbortSignal;
+  /** For the client's standard input; without it that is empty. */
+  readonly input?: string;
+  /** In bytes. */
+  readonly maxOutput?: number;
+  readonly cwd?: string;
+}
+
+/**
+ * {@link changeTmux}, or a question, without holding up the process. A refusal isn't explained.
+ * It settles when the client is gone and its output is closed. For a program that the client left
+ * behind with that output open it waits until the limit or `signal`, never longer (#839). The cause
+ * of a failure has what the client printed.
+ */
 export function changeTmuxAsync(
   server: TmuxServer,
   args: readonly string[],
   {
     mayStartServer = false,
     limitMs = mayStartServer ? START_LIMIT_MS : CHANGE_LIMIT_MS,
-  }: Limit & { readonly mayStartServer?: boolean } = {},
+    signal,
+    input,
+    maxOutput,
+    cwd,
+  }: AsyncOptions = {},
 ): Promise<string> {
   const line = commandLine(server, args, readable(mayStartServer));
-  return new Promise((resolve, reject) => {
-    execFile(server.executable, line, callOptions(server, limitMs), (error, stdout, stderr) => {
-      // Bun leaves what tmux printed out of the error.
-      if (error) reject(startError(server, args, limitMs, Object.assign(error, { stderr })));
-      else resolve(stdout);
-    });
-  });
+  return started(server, args, line, limitMs, { signal, input, maxOutput, cwd });
+}
+
+/**
+ * Waits until tmux ends the client by itself, as with `wait-for`, or until `signal`. The one call
+ * here without a limit: only `signal` stops it, and that is no failure. The client is gone then.
+ */
+export async function waitForTmux(
+  server: TmuxServer,
+  args: readonly string[],
+  signal: AbortSignal,
+): Promise<void> {
+  const line = commandLine(server, args, readable(false));
+  try {
+    // 0 is no limit.
+    await started(server, args, line, 0, { signal });
+  } catch (error) {
+    if (!signal.aborted) throw error;
+  }
+}
+
+/** Starts it with `line`; an error names `args`. */
+async function started(
+  server: TmuxProgram,
+  args: readonly string[],
+  line: readonly string[],
+  limitMs: number,
+  options: Omit<AsyncOptions, "limitMs" | "mayStartServer"> = {},
+): Promise<string> {
+  const { environment } = server;
+  try {
+    return await runProgram(server.executable, line, { ...options, limitMs, environment });
+  } catch (error) {
+    if ((error as ProgramError).stopped === "cancelled")
+      throw new TmuxError(`${commandName(args)} was cancelled`, "TMUX_CANCELLED", { cause: error });
+    throw startError(server, args, limitMs, error);
+  }
 }
 
 /** tmux says "no server running" for a server that only refuses; say which it is. */
@@ -253,6 +354,25 @@ export function openTmuxAside(server: TmuxServer, args: readonly string[]): void
 }
 
 /**
+ * A client that stays and talks with us through its three pipes, as in control
+ * mode. It has no limit and isn't ended for its caller, who also listens for
+ * "error": on the process, for a program that can't start, and on each pipe.
+ * tmux's own options, such as `-C`, go first in `args`.
+ */
+export function openTmuxPipes(
+  server: TmuxServer,
+  args: readonly string[],
+): ChildProcessWithoutNullStreams {
+  const line = commandLine(server, args, readable(false));
+  try {
+    return spawn(server.executable, line, { env: server.environment, stdio: "pipe" });
+  } catch (error) {
+    // Thrown at once for a file that the system can't run.
+    throw startError(server, args, 0, error);
+  }
+}
+
+/**
  * The answer to a question whose failure can mean something. A server without
  * sessions answers with empty `output`. Everything that proves nothing, such as
  * a timeout, is "unknown": never delete, replace or show as empty after it.
@@ -285,6 +405,7 @@ interface AskOptions extends Limit {
  * well. That takes a call of lsof on macOS, about 30 ms. Before a new start it
  * is "certain": only a process with that exact path counts, and a doubt doesn't.
  * Else a forgotten server somewhere else would block every start (#1251).
+ * An lsof that doesn't answer in time is no doubt but "unknown".
  *
  * With `beforeNoStart`, a tmux from before `-N` is asked again without it. Only
  * for a question that starts no server by itself, such as `list-sessions`.

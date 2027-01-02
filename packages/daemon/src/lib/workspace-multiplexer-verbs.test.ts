@@ -595,10 +595,6 @@ describe("the multiplexer authority", () => {
         canonicalProjectDir: (path) => path,
       },
     });
-    authority.adoptPaneInventory([
-      { sessionName: "work", semanticPaneId: "pane.one", runtimePaneId: "%0", windowId: "@0" },
-      { sessionName: "work", semanticPaneId: "pane.two", runtimePaneId: "%1", windowId: "@1" },
-    ]);
   });
 
   afterEach(() => {
@@ -1383,13 +1379,6 @@ describe("the multiplexer authority", () => {
       expect(tmux.sessionName).toBe("rebuilt");
       // The workspace name is identity and never moves; only the session does.
       expect(registry.get("work")?.sessionName).toBe("rebuilt");
-      tmux.calls.length = 0;
-      expect(
-        await authority.mutate(
-          request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }),
-        ),
-      ).toMatchObject({ outcome: "applied" });
-      expect(tmux.calls).toHaveLength(1);
     });
 
     it.each(["opened", "only discovered"])(
@@ -1484,16 +1473,18 @@ describe("the multiplexer authority", () => {
       tmux.panes.find((pane) => pane.id === "%0")!.width = 100;
     };
 
+    const resize = (intent: Record<string, unknown>) =>
+      authority.mutateResize(
+        request({ verb: "workspace.pane.resize", semanticPaneId: "pane.one", ...intent }),
+        () => async (args) => tmux.run(args),
+      );
+
     it("moves one border and reports the size tmux settled on", async () => {
       split();
-      const result = await authority.mutate(
-        request({
-          verb: "workspace.pane.resize",
-          semanticPaneId: "pane.one",
-          axis: "cols",
-          cells: 140,
-        }),
-      );
+      const result = await resize({
+        axis: "cols",
+        cells: 140,
+      });
       expect(result).toMatchObject({
         verb: "workspace.pane.resize",
         outcome: "applied",
@@ -1502,8 +1493,7 @@ describe("the multiplexer authority", () => {
       });
       expect(tmux.panes.find((pane) => pane.id === "%0")!.width).toBe(140);
       // The argv is the one-axis form, never the zoom form.
-      const resize = tmux.calls.find((args) => args[0] === "resize-pane")!;
-      expect(resize).toEqual([
+      expect(tmux.calls.find((args) => args[0] === "resize-pane")).toEqual([
         "resize-pane",
         "-t",
         "%0",
@@ -1565,15 +1555,11 @@ describe("the multiplexer authority", () => {
 
     it("reports the CLAMPED size rather than the one that was asked for", async () => {
       split();
-      const result = await authority.mutate(
-        request({
-          verb: "workspace.pane.resize",
-          semanticPaneId: "pane.one",
-          axis: "cols",
-          // Wider than the window can give: tmux keeps a floor for the sibling.
-          cells: 4096,
-        }),
-      );
+      const result = await resize({
+        axis: "cols",
+        // Wider than the window can give: tmux keeps a floor for the sibling.
+        cells: 4096,
+      });
       // Bug this catches: the result echoes the request, so the view paints a
       // width the layout frame is about to contradict.
       expect(result).toMatchObject({ outcome: "applied", cells: 197 });
@@ -1581,14 +1567,10 @@ describe("the multiplexer authority", () => {
 
     it("reports a resize to the size a pane already has as unchanged", async () => {
       split();
-      const result = await authority.mutate(
-        request({
-          verb: "workspace.pane.resize",
-          semanticPaneId: "pane.one",
-          axis: "cols",
-          cells: 100,
-        }),
-      );
+      const result = await resize({
+        axis: "cols",
+        cells: 100,
+      });
       expect(result).toMatchObject({ outcome: "unchanged", cells: 100 });
       expect(tmux.calls.some((args) => args[0] === "resize-pane")).toBe(false);
       expect(tmux.calls).toHaveLength(1);
@@ -1596,14 +1578,10 @@ describe("the multiplexer authority", () => {
 
     it("resizes the row axis with -y", async () => {
       split();
-      await authority.mutate(
-        request({
-          verb: "workspace.pane.resize",
-          semanticPaneId: "pane.one",
-          axis: "rows",
-          cells: 20,
-        }),
-      );
+      await resize({
+        axis: "rows",
+        cells: 20,
+      });
       expect(tmux.calls.find((args) => args[0] === "resize-pane")).toEqual([
         "resize-pane",
         "-t",
@@ -1622,14 +1600,10 @@ describe("the multiplexer authority", () => {
     it("refuses a one-pane window, which has no border to move", async () => {
       await expectRefusal(
         () =>
-          authority.mutate(
-            request({
-              verb: "workspace.pane.resize",
-              semanticPaneId: "pane.one",
-              axis: "cols",
-              cells: 40,
-            }),
-          ),
+          resize({
+            axis: "cols",
+            cells: 40,
+          }),
         "single_pane_window",
       );
       expect(tmux.calls.some((args) => args[0] === "resize-pane")).toBe(false);
@@ -1640,14 +1614,10 @@ describe("the multiplexer authority", () => {
       tmux.windows[0]!.zoomed = true;
       await expectRefusal(
         () =>
-          authority.mutate(
-            request({
-              verb: "workspace.pane.resize",
-              semanticPaneId: "pane.one",
-              axis: "cols",
-              cells: 40,
-            }),
-          ),
+          resize({
+            axis: "cols",
+            cells: 40,
+          }),
         "zoomed_window_refused",
       );
     });
@@ -1655,14 +1625,11 @@ describe("the multiplexer authority", () => {
     it("refuses a pane that no longer carries the requested stamp", async () => {
       await expectRefusal(
         () =>
-          authority.mutate(
-            request({
-              verb: "workspace.pane.resize",
-              semanticPaneId: "pane.gone",
-              axis: "cols",
-              cells: 40,
-            }),
-          ),
+          resize({
+            semanticPaneId: "pane.gone",
+            axis: "cols",
+            cells: 40,
+          }),
         "pane_not_found",
       );
     });
@@ -1768,124 +1735,7 @@ describe("the multiplexer authority", () => {
     });
   });
 
-  describe("zoom and select", () => {
-    it("refuses a cold select before any tmux subprocess or mutation", async () => {
-      const cold = new WorkspaceMultiplexerAuthority({
-        daemonInstanceId: DAEMON_ID,
-        registry,
-        io: {
-          runTmux: tmux.run,
-          canonicalProjectDir: (path) => path,
-          isMissingTmuxTarget: (error) => /no such session/u.test(String(error)),
-        },
-      });
-      tmux.calls.length = 0;
-      await expectRefusal(
-        () => cold.mutate(request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" })),
-        "workspace_unavailable",
-      );
-      expect(tmux.calls).toEqual([]);
-      expect(tmux.windows[0]!.active).toBe(true);
-    });
-
-    it("bounds adopted session candidates and evicts the oldest before selection", async () => {
-      authority.adoptPaneInventory([
-        { sessionName: "work", semanticPaneId: "pane.one", runtimePaneId: "%0", windowId: "@0" },
-        ...Array.from({ length: 512 }, (_, index) => ({
-          sessionName: `session-${index}`,
-          semanticPaneId: `pane-${index}`,
-          runtimePaneId: `%${index + 10}`,
-          windowId: `@${index + 10}`,
-        })),
-      ]);
-      tmux.calls.length = 0;
-      await expectRefusal(
-        () =>
-          authority.mutate(request({ verb: "workspace.pane.select", semanticPaneId: "pane.one" })),
-        "workspace_unavailable",
-      );
-      expect(tmux.calls).toEqual([]);
-    });
-
-    it("wires a trusted A-to-A+B session projection into the first guarded B select", async () => {
-      registry.add({ name: "sibling", sessionName: "sibling", projectDir: dir });
-      authority.adoptPaneInventory([
-        { sessionName: "work", semanticPaneId: "pane.one", runtimePaneId: "%0", windowId: "@0" },
-        {
-          sessionName: "sibling",
-          semanticPaneId: "pane.two",
-          runtimePaneId: "%1",
-          windowId: "@1",
-        },
-      ]);
-      const onSessionInventory = (
-        sessionName: string,
-        snapshot: {
-          panes: readonly {
-            sessionName: string;
-            semanticPaneId: string | null;
-            runtimePaneId: string;
-            windowId: string;
-          }[];
-        },
-      ): boolean => authority.adoptSessionPaneInventory(sessionName, snapshot.panes);
-      expect(
-        onSessionInventory("work", {
-          panes: [
-            {
-              sessionName: "work",
-              semanticPaneId: "pane.one",
-              runtimePaneId: "%0",
-              windowId: "@0",
-            },
-            {
-              sessionName: "work",
-              semanticPaneId: "pane.two",
-              runtimePaneId: "%1",
-              windowId: "@1",
-            },
-          ],
-        }),
-      ).toBe(true);
-
-      tmux.calls.length = 0;
-      expect(
-        await authority.mutate(
-          request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }),
-        ),
-      ).toMatchObject({ outcome: "applied" });
-      expect(tmux.calls).toHaveLength(1);
-
-      tmux.calls.length = 0;
-      expect(
-        await authority.mutate(
-          request({
-            verb: "workspace.pane.select",
-            workspaceName: "sibling",
-            semanticPaneId: "pane.two",
-          }),
-        ),
-      ).toMatchObject({ outcome: "unchanged" });
-      expect(tmux.calls).toHaveLength(1);
-    });
-
-    it("invalidates only the target session cache when a scoped projection is malformed", async () => {
-      expect(
-        authority.adoptSessionPaneInventory("work", [
-          { sessionName: "work", semanticPaneId: "pane.two", runtimePaneId: "%1", windowId: "@1" },
-          { sessionName: "work", semanticPaneId: "pane.two", runtimePaneId: "%0", windowId: "@0" },
-        ]),
-      ).toBe(false);
-
-      tmux.calls.length = 0;
-      await expectRefusal(
-        () =>
-          authority.mutate(request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" })),
-        "workspace_unavailable",
-      );
-      expect(tmux.calls).toEqual([]);
-    });
-
+  describe("zoom", () => {
     it("zooms and unzooms with the toggle", async () => {
       const zoomed = await authority.mutate(
         request({ verb: "workspace.pane.zoom.toggle", semanticPaneId: "pane.one" }),
@@ -1916,124 +1766,14 @@ describe("the multiplexer authority", () => {
       expect(second).toMatchObject({ outcome: "unchanged", zoomed: true });
       expect(tmux.windows[0]!.zoomed).toBe(true);
     });
+  });
 
-    it("selects the window as well as the pane so an attached client follows", async () => {
-      const result = await authority.mutate(
-        request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }),
-      );
-      expect(result).toMatchObject({ outcome: "applied" });
-      // Both halves ran, and in the order that leaves the pane active.
-      const selection = tmux.calls.find((args) =>
-        args.some((argument) => argument.includes("select-window")),
-      );
-      expect(selection).toBeDefined();
-      const guarded = selection!.find((argument) => argument.includes("select-window"))!;
-      expect(guarded.indexOf("select-window")).toBeLessThan(guarded.indexOf("select-pane"));
-      expect(tmux.windows.find((window) => window.id === "@1")!.active).toBe(true);
-      expect(tmux.panes.find((pane) => pane.id === "%1")!.active).toBe(true);
-    });
-
-    it("records bounded select subphases only through the optional same-operation timing port", async () => {
-      let micros = 0;
-      const spans: Array<{ operation: string; start: number; end: number }> = [];
-      const result = await authority.mutate(
-        request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }),
-        {
-          nowMicros: () => (micros += 10),
-          record: (operation, start, end) => spans.push({ operation, start, end }),
-        },
-      );
-      expect(result).toMatchObject({ outcome: "applied" });
-      expect(spans.map(({ operation }) => operation)).toEqual([
-        "semantic-pane-inventory-lookup",
-        "semantic-pane-resolution",
-        "tmux-selection-effect-proof",
-      ]);
-      expect(spans.every(({ start, end }) => end >= start)).toBe(true);
-
-      expect(
-        await authority.mutate(
-          request({ verb: "workspace.pane.select", semanticPaneId: "pane.one" }),
-          {
-            nowMicros: () => (micros += 10),
-            record: () => {
-              throw new Error("diagnostic sink");
-            },
-          },
-        ),
-      ).toMatchObject({ outcome: "applied" });
-      expect(
-        await authority.mutate(
-          request({ verb: "workspace.pane.select", semanticPaneId: "pane.one" }),
-          {
-            nowMicros: () => {
-              throw new Error("diagnostic clock");
-            },
-            record: () => undefined,
-          },
-        ),
-      ).toMatchObject({ outcome: "unchanged" });
-    });
-
-    it("reports selecting the already-focused pane as unchanged", async () => {
-      const result = await authority.mutate(
-        request({ verb: "workspace.pane.select", semanticPaneId: "pane.one" }),
-      );
-      expect(result).toMatchObject({ outcome: "unchanged" });
-    });
-
-    it("uses one guarded tmux subprocess after the authoritative inventory is warm", async () => {
-      await authority.mutate(
-        request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }),
-      );
-      tmux.calls.length = 0;
-      const result = await authority.mutate(
-        request({ verb: "workspace.pane.select", semanticPaneId: "pane.one" }),
-      );
-      expect(result).toMatchObject({ outcome: "applied" });
-      expect(tmux.calls).toHaveLength(1);
-      expect(tmux.calls[0]).toContain("if-shell");
-      expect(tmux.calls[0]).not.toContain("list-panes");
-    });
-
-    it("fails closed without selecting when a cached pane identity is remapped", async () => {
-      await authority.mutate(
-        request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }),
-      );
-      tmux.panes[0]!.options.set("@tmux_ide_pane_id", "pane.remapped");
-      tmux.calls.length = 0;
-      await expectRefusal(
-        () =>
-          authority.mutate(request({ verb: "workspace.pane.select", semanticPaneId: "pane.one" })),
-        "mutation_unverified",
-      );
-      expect(tmux.windows.find((window) => window.id === "@1")!.active).toBe(true);
-      expect(tmux.calls).toHaveLength(1);
-    });
-
-    it("fails closed without selecting when a second pane duplicates the cached semantic stamp", async () => {
-      await authority.mutate(
-        request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }),
-      );
-      tmux.panes[1]!.options.set("@tmux_ide_pane_id", "pane.one");
-      tmux.calls.length = 0;
-      await expectRefusal(
-        () =>
-          authority.mutate(request({ verb: "workspace.pane.select", semanticPaneId: "pane.one" })),
-        "mutation_unverified",
-      );
-      expect(tmux.windows.find((window) => window.id === "@1")!.active).toBe(true);
-      expect(tmux.calls).toHaveLength(1);
-    });
-
-    it("refuses a pane that no longer carries the requested stamp", async () => {
-      tmux.panes[0]!.options.delete("@tmux_ide_pane_id");
-      await expectRefusal(
-        () =>
-          authority.mutate(request({ verb: "workspace.pane.select", semanticPaneId: "pane.one" })),
-        "mutation_unverified",
-      );
-    });
+  it.each([
+    { verb: "workspace.pane.select", semanticPaneId: "pane.two" },
+    { verb: "workspace.pane.resize", semanticPaneId: "pane.one", axis: "cols", cells: 40 },
+  ])("leaves $verb to its own way in", async (intent) => {
+    await expectRefusal(() => authority.mutate(request(intent)), "workspace_unavailable");
+    expect(tmux.calls).toEqual([]);
   });
 
   it("stops admitting verbs once disposed", async () => {

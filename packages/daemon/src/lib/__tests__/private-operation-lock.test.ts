@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { acquirePrivateOperationLock } from "../private-operation-lock.ts";
+import { acquirePrivateOperationLock, LOCK_TIMED_OUT } from "../private-operation-lock.ts";
 
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs")>();
@@ -84,7 +84,10 @@ describe("private operation owner lock", () => {
     const { lock } = fixture();
     writeFileSync(lock, `${process.pid}\n`, { mode: 0o600 });
     utimesSync(lock, new Date(0), new Date(0));
-    await expect(acquirePrivateOperationLock(lock, 15)).rejects.toThrow("timed out");
+    await expect(acquirePrivateOperationLock(lock, 15)).rejects.toMatchObject({
+      message: expect.stringContaining("timed out"),
+      code: LOCK_TIMED_OUT,
+    });
     expect(readFileSync(lock, "utf8")).toBe(`${process.pid}\n`);
   });
   it("refuses uncertain liveness without deleting the owner", async () => {

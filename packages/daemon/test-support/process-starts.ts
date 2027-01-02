@@ -233,19 +233,11 @@ export function softTmuxLimits(file: string, source: string, starts: boolean): s
   if (!/\btimeout\b/u.test(source)) return [];
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const found: string[] = [];
-  const isVersion = (node: ts.Expression | undefined): boolean =>
-    Boolean(
-      node &&
-      ts.isArrayLiteralExpression(node) &&
-      node.elements.length === 1 &&
-      ts.isStringLiteralLike(node.elements[0]!) &&
-      node.elements[0].text === "-V",
-    );
   const counts = (options: ts.ObjectLiteralExpression): boolean => {
     const call = options.parent;
     if (!ts.isCallExpression(call)) return starts;
     if (/(?:^|\.)runTmux\w*$/u.test(call.expression.getText(tree))) return true;
-    return starts && programOf(call.arguments[0]) !== "other" && !isVersion(call.arguments[1]);
+    return starts && programOf(call.arguments[0]) !== "other";
   };
   const visit = (node: ts.Node): void => {
     if (ts.isObjectLiteralExpression(node)) {
@@ -265,5 +257,47 @@ export function softTmuxLimits(file: string, source: string, starts: boolean): s
     ts.forEachChild(node, visit);
   };
   visit(tree);
+  return found;
+}
+
+/**
+ * The calls in a file that don't wait and have Node's own `timeout`: `execFile`
+ * and `exec`, also through `promisify`. Not seen: options or a function from
+ * another place.
+ */
+export function nodeTimeLimits(file: string, source: string): string[] {
+  if (!/child_process/u.test(source) || !/\btimeout\b/u.test(source)) return [];
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const WAITS_NOT = /(?:^|\.)(?:exec|execFile)$/u;
+  const promisified = (node: ts.Node | undefined): boolean =>
+    Boolean(
+      node &&
+      ts.isCallExpression(node) &&
+      /promisify$/u.test(node.expression.getText(tree)) &&
+      WAITS_NOT.test(node.arguments[0]?.getText(tree) ?? ""),
+    );
+  const names = new Set<string>();
+  const found: string[] = [];
+  const visit = (node: ts.Node, each: (node: ts.Node) => void): void => {
+    each(node);
+    ts.forEachChild(node, (child) => visit(child, each));
+  };
+  visit(tree, (node) => {
+    if (ts.isVariableDeclaration(node) && promisified(node.initializer))
+      names.add(node.name.getText(tree));
+    if (ts.isImportSpecifier(node) && WAITS_NOT.test((node.propertyName ?? node.name).text))
+      names.add(node.name.text);
+  });
+  visit(tree, (node) => {
+    if (!ts.isCallExpression(node)) return;
+    const called = node.expression.getText(tree);
+    if (!names.has(called) && !WAITS_NOT.test(called) && !promisified(node.expression)) return;
+    const limited = node.arguments.some(
+      (given) =>
+        ts.isObjectLiteralExpression(given) &&
+        given.properties.some((property) => property.name?.getText(tree) === "timeout"),
+    );
+    if (limited) found.push(`${file}: ${around(node, tree)}, ${short(node.arguments[0]!, tree)}`);
+  });
   return found;
 }

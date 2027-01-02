@@ -11,6 +11,7 @@ import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts"
 import { WorkspaceOpenAuthority } from "./workspace-open.ts";
 import { createPinnedWorkspaceTmuxAsyncRunner } from "./workspace-pane-creation.ts";
 import { readWorkspaceRegistrySessionInventory, WorkspaceRegistry } from "./workspace-registry.ts";
+import { sendSignal } from "../../test-support/process-signal.ts";
 
 /** Sessions that got another name without the daemon, on a private tmux (#1151). */
 
@@ -41,8 +42,8 @@ describe.skipIf(!executable).sequential("a session with another name, live tmux"
     tmux("split-window", "-d", "-t", pane, "cat");
     tmux("new-session", "-d", "-s", "other", "cat");
     tmux("set-option", "-p", "-t", pane, "@tmux_ide_pane_id", "pane.a");
-    const freeze = () => process.kill(Number(pid), "SIGSTOP");
-    const thaw = () => process.kill(Number(pid), "SIGCONT");
+    const freeze = () => sendSignal(pid, "SIGSTOP");
+    const thaw = () => sendSignal(pid, "SIGCONT");
     const registry = new WorkspaceRegistry({ dir: join(dir, "registry"), listSessions: () => [] });
     registry.add({ name: "work", projectDir: dir });
     const run = createPinnedWorkspaceTmuxAsyncRunner(
@@ -170,7 +171,7 @@ describe.skipIf(!executable).sequential("a session with another name, live tmux"
         const generation = randomUUID();
         const authority = new WorkspaceOpenAuthority({
           ...{ daemonInstanceId: generation, registry },
-          io: { runTmux: (args) => r.tmux(...args) },
+          io: { runTmux: async (args) => r.tmux(...args) },
         });
         return async (projectDir: string) =>
           (

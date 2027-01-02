@@ -4,6 +4,7 @@ import type {
   WorkspaceMultiplexerMutationResult,
 } from "@tmux-ide/contracts";
 import type { WorkspaceMultiplexerBackend } from "../../command-center/actions/handlers/workspace-multiplexer.ts";
+import { TmuxNotAnsweringError } from "../../lib/tmux-unanswered.ts";
 import { WorkspaceMultiplexerError } from "../../lib/workspace-multiplexer-verbs.ts";
 import {
   SessionRuntimeControllerLeaseError,
@@ -15,6 +16,11 @@ import {
   SessionRuntimeIntentError,
 } from "./semantic-mutation-executor.ts";
 import { SessionRuntimeTransportBinder } from "./transport-binding.ts";
+
+interface PaneSource {
+  readonly semanticPaneId: string;
+  readonly binding: SessionRuntimeInteractionContext["source"];
+}
 
 export interface SessionRuntimeMultiplexerBackendOptions {
   readonly registry: Pick<
@@ -30,16 +36,12 @@ export interface SessionRuntimeMultiplexerBackendOptions {
     | "verifyWindowOwnership"
   >;
   readonly resolveSession: (workspaceName: string) => string | null;
-  readonly resolvePaneSourceBinding?: (
+  /** The pane that a credential stands for now. Null when it gives no right. */
+  readonly resolvePaneSource?: (
     credential: string,
     session: string,
     claimedSemanticPaneId: string | undefined,
-  ) => SessionRuntimeInteractionContext["source"];
-  readonly resolvePaneSourceCredential?: (
-    credential: string | undefined,
-    session: string,
-    claimedSemanticPaneId: string | undefined,
-  ) => string | null;
+  ) => Promise<PaneSource | null>;
 }
 
 /**
@@ -157,38 +159,30 @@ export function createSessionRuntimeMultiplexerBackend(
           throw new Error("Session mutation completed without a mutation result");
         return result;
       }
-      const credentialSource = options.resolvePaneSourceCredential?.(
-        sourcePaneCredential,
-        session,
-        claimedSource,
-      );
       if (sourcePaneCredential) {
-        if (!credentialSource) throw new Error("Pane source credential is invalid or stale");
-        const sourceBinding =
-          options.resolvePaneSourceBinding?.(sourcePaneCredential, session, claimedSource) ?? null;
+        const resolveSource = async () => {
+          try {
+            return await options.resolvePaneSource?.(sourcePaneCredential, session, claimedSource);
+          } catch (error) {
+            // Nobody can tell whose credential it is, and nothing was sent.
+            if (error instanceof TmuxNotAnsweringError)
+              throw new WorkspaceMultiplexerError("busy", {}, error);
+            throw error;
+          }
+        };
+        const source = await resolveSource();
+        if (!source) throw new Error("Pane source credential is invalid or stale");
         const result = await submit(() =>
           options.registry.submitPaneCredentialIntent(
             session,
             request.operationId,
             request.intent as SessionRuntimeSemanticIntent,
-            credentialSource,
-            () => {
-              const current = options.resolvePaneSourceCredential?.(
-                sourcePaneCredential,
-                session,
-                claimedSource,
-              );
-              const currentBinding =
-                options.resolvePaneSourceBinding?.(sourcePaneCredential, session, claimedSource) ??
-                null;
-              if (
-                current !== credentialSource ||
-                JSON.stringify(currentBinding) !== JSON.stringify(sourceBinding)
-              ) {
+            source.semanticPaneId,
+            async () => {
+              if (JSON.stringify(await resolveSource()) !== JSON.stringify(source))
                 throw new Error("Pane source credential became invalid before execution");
-              }
             },
-            sourceBinding,
+            source.binding,
           ),
         );
         if (!result || result.verb === "workspace.pane.read")

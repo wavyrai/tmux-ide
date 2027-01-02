@@ -33,7 +33,13 @@ const CHECKED_BY_HAND: Readonly<Record<string, readonly string[]>> = {
   "packages/daemon/src/lib/chrome-updater-owner.ts": ["target"],
   "packages/daemon/src/lib/daemon-embed.ts": ["await monitorTarget(candidate, signal)"],
   "packages/daemon/src/lib/development-container.ts": ['"ed25519"'],
-  "packages/daemon/src/lib/fleet-lifecycle-authority.ts": ["target"],
+  "packages/daemon/src/lib/fleet-lifecycle-authority.ts": [
+    // In a `kill-session` line for a person, which reads `=name` as that one session.
+    "=newSession",
+    "target",
+  ],
+  // A pane id, or the place of a new pane in an exact session or in a window id.
+  "packages/daemon/src/lib/pane-request-marks.ts": ["target"],
   "packages/daemon/src/lib/pane-split-command.ts": ["placeholder", "source", "target"],
   "packages/daemon/src/lib/pane-tmux.ts": ["target", "tmuxWord(target)"],
   "packages/daemon/src/lib/respawn-pane-held.ts": ["client"],
@@ -45,9 +51,6 @@ const CHECKED_BY_HAND: Readonly<Record<string, readonly string[]>> = {
   "packages/daemon/src/lib/tmux-setting-batches.ts": ["tmuxWord(target)"],
   "packages/daemon/src/lib/tmux-terminal-color.ts": ["target"],
   "packages/daemon/src/lib/workspace-multiplexer-verbs.ts": ["sessionTarget", "target"],
-  "packages/daemon/src/lib/workspace-pane-creation.ts": [
-    "this.#resolveSemanticPane(workspace.sessionName, placement.targetSemanticPaneId)",
-  ],
   "packages/daemon/src/open-browser.ts": [
     "`${target.session}:${target.window}.${target.sourcePane}`",
     "`${target.session}:`",

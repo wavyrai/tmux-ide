@@ -36,6 +36,7 @@ import {
 import { CLAUDE_CODE_HARNESS } from "../../chat/chat-service.ts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+import { sendSignal } from "../../../test-support/process-signal.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 // The run's tmux guard keeps named sockets in its own directory, so that is
@@ -249,7 +250,7 @@ describe
       devServer?.close();
       for (const pid of readFileSync(agents, "utf8").split("\n").filter(Boolean))
         try {
-          process.kill(Number(pid), "SIGKILL");
+          sendSignal(pid, "SIGKILL");
         } catch {
           // It ended with its chat.
         }
@@ -405,7 +406,7 @@ describe
       const pid = Number(tmux("display-message", "-p", "#{pid}"));
       rmSync(path);
       await says(lane, oldChat, "without a file");
-      process.kill(pid, "SIGUSR1");
+      sendSignal(pid, "SIGUSR1");
       await until("the file", () => existsSync(path));
       await says(lane, oldChat, "right after");
       first = await openOnlySession(first.generation);
@@ -457,7 +458,7 @@ describe
         expect((await createSession("Second")).ok).toBe(false);
         expect(existsSync(path)).toBe(false);
       } finally {
-        process.kill(pid, "SIGUSR1"); // tmux makes its socket again
+        sendSignal(pid, "SIGUSR1"); // tmux makes its socket again
       }
       await until("the socket", () => existsSync(path));
       expect(Number(tmux("display-message", "-p", "#{pid}"))).toBe(pid);

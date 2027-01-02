@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+import { sendSignal } from "../../../test-support/process-signal.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 // The run's tmux guard keeps named sockets in its own directory, so that is
@@ -133,7 +134,7 @@ describe
     }, 30_000);
 
     afterAll(async () => {
-      if (ownPid && alive(ownPid)) process.kill(ownPid, "SIGCONT");
+      if (ownPid && alive(ownPid)) sendSignal(ownPid, "SIGCONT");
       for (const client of clients) client.terminate();
       await handle?.stop({ gracefulMs: 100 }).catch(() => undefined);
       spawnSync(executable, [...own, "kill-server"], { stdio: "ignore" });

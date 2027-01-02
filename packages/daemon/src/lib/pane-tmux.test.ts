@@ -91,6 +91,10 @@ describe("createPaneTmux", () => {
     expect(await reasonOf(tmux.runOnSession({ sessionName: "work", commands, authorize }))).toBe(
       "not-authorized",
     );
+    const later = async () => authorize();
+    expect(
+      await reasonOf(tmux.runOnSession({ sessionName: "work", commands, authorize: later })),
+    ).toBe("not-authorized");
     expect(run).toHaveBeenCalledOnce();
   });
 
@@ -113,6 +117,11 @@ describe("createPaneTmux", () => {
     };
     const error = await tmux.run({ ...command, ordered: true, authorize }).catch((e: unknown) => e);
     expect(error).toMatchObject({ reason: "not-authorized", cause });
+    expect(run).toHaveBeenCalledOnce();
+    const later = () => Promise.reject(cause);
+    expect(
+      await tmux.run({ ...command, ordered: true, authorize: later }).catch((e: unknown) => e),
+    ).toMatchObject({ reason: "not-authorized", cause });
     expect(run).toHaveBeenCalledOnce();
   });
 

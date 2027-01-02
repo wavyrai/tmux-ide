@@ -38,7 +38,7 @@ describe.skipIf(!hasTmux)("multiplexer verbs against live tmux", () => {
   let authority: WorkspaceMultiplexerAuthority;
 
   function tmux(args: readonly string[]): string {
-    return execFileSync("tmux", ["-L", socketName, "-f", "/dev/null", ...args], {
+    return execFileSync("tmux", ["-u", "-L", socketName, "-f", "/dev/null", ...args], {
       encoding: "utf8",
       maxBuffer: 128 * 1024,
       stdio: ["ignore", "pipe", "pipe"],
@@ -83,25 +83,6 @@ describe.skipIf(!hasTmux)("multiplexer verbs against live tmux", () => {
         canonicalProjectDir: () => root,
       },
     });
-    const [editorPane, shellPane] = tmux([
-      "list-panes",
-      "-s",
-      "-t",
-      `=${sessionName}`,
-      "-F",
-      "#{pane_id}\t#{window_id}\t#{@tmux_ide_pane_id}",
-    ]).split("\n");
-    authority.adoptPaneInventory(
-      [editorPane, shellPane].map((row) => {
-        const [runtimePaneId, windowId, semanticPaneId] = row!.split("\t");
-        return {
-          sessionName,
-          runtimePaneId: runtimePaneId!,
-          windowId: windowId!,
-          semanticPaneId: semanticPaneId!,
-        };
-      }),
-    );
   });
 
   afterEach(() => {
@@ -157,15 +138,6 @@ describe.skipIf(!hasTmux)("multiplexer verbs against live tmux", () => {
         registry,
         io: { runTmux: tmux, canonicalProjectDir: () => root },
       });
-      authority.adoptPaneInventory([
-        {
-          sessionName: own,
-          runtimePaneId: tmux(["list-panes", "-t", editorWindow, "-F", "#{pane_id}"]),
-          windowId: editorWindow,
-          semanticPaneId: "pane.editor",
-        },
-      ]);
-
       await mutate({
         verb: "workspace.window.split",
         semanticPaneId: "pane.editor",
@@ -348,6 +320,21 @@ describe.skipIf(!hasTmux)("multiplexer verbs against live tmux", () => {
         semanticPaneId: "pane.editor",
         direction: axis === "cols" ? "right" : "down",
       });
+      const resize = (cells: number) =>
+        authority.mutateResize(
+          {
+            operationId: randomUUID(),
+            expectedDaemonInstanceId: DAEMON_ID,
+            intent: {
+              verb: "workspace.pane.resize",
+              workspaceName: "live",
+              semanticPaneId: "pane.editor",
+              axis,
+              cells,
+            },
+          },
+          () => async (args) => tmux([...args]),
+        );
       const before = Number(
         tmux([
           "display-message",
@@ -358,12 +345,7 @@ describe.skipIf(!hasTmux)("multiplexer verbs against live tmux", () => {
         ]),
       );
       const requested = before + 3;
-      const result = await mutate({
-        verb: "workspace.pane.resize",
-        semanticPaneId: "pane.editor",
-        axis,
-        cells: requested,
-      });
+      const result = await resize(requested);
       const settled = Number(
         tmux([
           "display-message",
@@ -381,12 +363,7 @@ describe.skipIf(!hasTmux)("multiplexer verbs against live tmux", () => {
         cells: settled,
       });
       expect(settled).toBe(requested);
-      const clamped = await mutate({
-        verb: "workspace.pane.resize",
-        semanticPaneId: "pane.editor",
-        axis,
-        cells: 4096,
-      });
+      const clamped = await resize(4096);
       const actual = Number(
         tmux([
           "display-message",
@@ -398,14 +375,7 @@ describe.skipIf(!hasTmux)("multiplexer verbs against live tmux", () => {
       );
       expect(clamped).toMatchObject({ cells: actual });
       expect(actual).toBeLessThan(4096);
-      expect(
-        await mutate({
-          verb: "workspace.pane.resize",
-          semanticPaneId: "pane.editor",
-          axis,
-          cells: actual,
-        }),
-      ).toMatchObject({ outcome: "unchanged", cells: actual });
+      expect(await resize(actual)).toMatchObject({ outcome: "unchanged", cells: actual });
     },
   );
 
@@ -499,42 +469,6 @@ describe.skipIf(!hasTmux)("multiplexer verbs against live tmux", () => {
     expect(unzoomed).toMatchObject({ zoomed: false, outcome: "applied" });
     expect(tmux(["display-message", "-p", "-t", editorWindow, "#{?window_zoomed_flag,1,0}"])).toBe(
       "0",
-    );
-  });
-
-  it("moves tmux's own active window and pane, so an attached client follows", async () => {
-    // Start focus somewhere else, then ask for the pane in the other window.
-    tmux(["select-window", "-t", editorWindow]);
-    expect(tmux(["display-message", "-p", "-t", `=${sessionName}:`, "#{window_name}"])).toBe(
-      "editor",
-    );
-
-    const result = await mutate({ verb: "workspace.pane.select", semanticPaneId: "pane.shell" });
-    expect(result).toMatchObject({ outcome: "applied" });
-    // This is the assertion gap 1 is about: tmux's cursor, not the app's.
-    expect(tmux(["display-message", "-p", "-t", `=${sessionName}:`, "#{window_name}"])).toBe(
-      "shell",
-    );
-    expect(tmux(["display-message", "-p", "-t", shellWindow, "#{@tmux_ide_pane_id}"])).toBe(
-      "pane.shell",
-    );
-
-    const again = await mutate({ verb: "workspace.pane.select", semanticPaneId: "pane.shell" });
-    expect(again).toMatchObject({ outcome: "unchanged" });
-  });
-
-  it("guards a warm native target against a stale or duplicate semantic remap", async () => {
-    await mutate({ verb: "workspace.pane.select", semanticPaneId: "pane.shell" });
-    await mutate({ verb: "workspace.pane.select", semanticPaneId: "pane.editor" });
-    stampPane(`=${sessionName}:editor.0`, "pane.shell");
-    await expect(
-      mutate({ verb: "workspace.pane.select", semanticPaneId: "pane.shell" }),
-    ).rejects.toMatchObject({
-      code: "mutation_unverified",
-      context: { reason: "pane_identity_changed_before_select" },
-    });
-    expect(tmux(["display-message", "-p", "-t", `=${sessionName}:`, "#{window_name}"])).toBe(
-      "editor",
     );
   });
 

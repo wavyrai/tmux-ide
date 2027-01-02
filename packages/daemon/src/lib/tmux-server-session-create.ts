@@ -4,31 +4,35 @@ import {
   type WorkspaceSessionCreateResult,
 } from "@tmux-ide/contracts";
 import { FleetLifecycleAuthority } from "./fleet-lifecycle-authority.ts";
+import { sessionTmuxRun } from "./tmux-unanswered.ts";
 import type { WorkspaceRegistry } from "./workspace-registry.ts";
 
 /** Bounded online-server creation. The existing lifecycle owns idempotency and workspace naming. */
 export function createNativeTmuxSessionCreator(options: {
   generation: string;
   registry: WorkspaceRegistry;
-  run(args: readonly string[]): string;
+  run(args: readonly string[], signal?: AbortSignal): Promise<string>;
   assertOpen(): void;
 }) {
-  let disposed = false;
+  const lifetime = new AbortController();
   const pending = new Set<Promise<WorkspaceSessionCreateResult>>();
   const assertOpen = () => {
     options.assertOpen();
-    if (disposed) throw new Error("Session creation is retired");
+    if (lifetime.signal.aborted) throw new Error("Session creation is retired");
+  };
+  const run = sessionTmuxRun(options.run, lifetime.signal);
+  const server = async (args: readonly string[]) => {
+    assertOpen();
+    return run(args);
   };
   const authority = new FleetLifecycleAuthority({
     daemonInstanceId: options.generation,
     productVersion: "scoped-owner",
     startedAt: new Date().toISOString(),
     registry: options.registry,
-    runTmux(args) {
-      assertOpen();
-      return options.run(args);
-    },
-    readFleet: () => [],
+    runTmux: () => Promise.reject(new Error("Only sessions are made here")),
+    sessionServer: async () => server,
+    readFleet: async () => [],
     ensureChromeUpdater: false,
   });
   return {
@@ -45,7 +49,7 @@ export function createNativeTmuxSessionCreator(options: {
       return operation;
     },
     async dispose() {
-      disposed = true;
+      lifetime.abort();
       await Promise.allSettled([...pending]);
     },
   };

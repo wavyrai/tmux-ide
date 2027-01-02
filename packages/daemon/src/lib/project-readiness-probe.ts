@@ -5,6 +5,7 @@
  * version/read-only argv; custom harness launch argv are never executed.
  */
 
+import { readTmuxVersionAsync } from "@tmux-ide/tmux-bridge";
 import { execFile } from "node:child_process";
 import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, basename, resolve, sep } from "node:path";
@@ -54,11 +55,16 @@ export interface ProjectReadinessProbeIo {
   realpath(path: string): string;
   inspectExecutable(path: string): ReadinessExecutableKind;
   isExecutable(path: string): Availability;
+  /** git or an agent, never tmux: see {@link readTmuxVersion}. */
   runCommand(
     executable: string,
     argv: readonly string[],
     options: ReadinessCommandOptions,
   ): Promise<ReadinessCommandResult>;
+  readTmuxVersion(
+    executable: string,
+    options: Pick<ReadinessCommandOptions, "env" | "timeoutMs">,
+  ): Promise<string>;
 }
 
 export interface CustomReadinessHarnessProfile {
@@ -204,6 +210,8 @@ const defaultIo: ProjectReadinessProbeIo = {
         },
       );
     }),
+  readTmuxVersion: (executable, { env, timeoutMs }) =>
+    readTmuxVersionAsync({ executable, environment: env }, { limitMs: timeoutMs }),
 };
 
 function normalizeTimeout(timeoutMs: number | undefined): number {
@@ -247,10 +255,8 @@ function normalizeCommandResult(value: unknown): ReadinessCommandResult {
 }
 
 async function runBounded(
-  io: ProjectReadinessProbeIo,
-  executable: string,
-  argv: readonly string[],
-  options: ReadinessCommandOptions,
+  timeoutMs: number,
+  run: () => Promise<ReadinessCommandResult>,
 ): Promise<ReadinessCommandResult> {
   return new Promise((resolveResult) => {
     let settled = false;
@@ -260,9 +266,9 @@ async function runBounded(
       clearTimeout(timer);
       resolveResult(result);
     };
-    const timer = setTimeout(() => settle({ status: "timeout" }), options.timeoutMs);
+    const timer = setTimeout(() => settle({ status: "timeout" }), timeoutMs);
     void Promise.resolve()
-      .then(() => io.runCommand(executable, [...argv], options))
+      .then(run)
       .then((result) => settle(normalizeCommandResult(result)))
       .catch(() => settle({ status: "unknown" }));
   });
@@ -354,15 +360,15 @@ function versionFrom(result: ReadinessCommandResult): string | null {
 }
 
 async function probeVersion(
-  io: ProjectReadinessProbeIo,
   located: LocatedExecutable,
-  argv: readonly string[],
-  commandOptions: ReadinessCommandOptions,
+  timeoutMs: number,
+  run: (executable: string) => Promise<ReadinessCommandResult>,
 ): Promise<{ version: string | null; commandReadiness: CommandReadiness }> {
   if (located.availability !== "available" || located.path === null) {
     return { version: null, commandReadiness: "unknown" };
   }
-  const result = await runBounded(io, located.path, argv, commandOptions);
+  const { path } = located;
+  const result = await runBounded(timeoutMs, () => run(path));
   const version = versionFrom(result);
   return {
     version,
@@ -394,10 +400,13 @@ async function probeHarness(
   const executable = spec.command[0] ?? "";
   const executableValid = hasValidExecutableToken(executable);
   const located = locateExecutable(executable, cwd, environment, io);
+  const { versionArgv } = spec;
   const versionProbe =
-    spec.versionArgv === null
+    versionArgv === null
       ? { version: spec.declaredVersion ?? null, commandReadiness: "unknown" as const }
-      : await probeVersion(io, located, spec.versionArgv, commandOptions);
+      : await probeVersion(located, commandOptions.timeoutMs, (path) =>
+          io.runCommand(path, [...versionArgv], commandOptions),
+        );
   const commandReadiness = !executableValid
     ? "invalid"
     : (spec.declaredCommandReadiness ?? versionProbe.commandReadiness);
@@ -473,10 +482,10 @@ export async function probeProjectReadiness(
     if (gitLocated.availability !== "available" || gitLocated.path === null) {
       return { status: gitLocated.availability === "missing" ? "not-found" : "unknown" };
     }
-    return runBounded(io, gitLocated.path, ["-C", cwd, ...argv], {
-      ...commandOptions,
-      cwd,
-    });
+    const { path } = gitLocated;
+    return runBounded(timeoutMs, () =>
+      io.runCommand(path, ["-C", cwd, ...argv], { ...commandOptions, cwd }),
+    );
   };
 
   let resolution: Awaited<ReturnType<typeof resolveProject>> | null = null;
@@ -507,8 +516,13 @@ export async function probeProjectReadiness(
   const sanitizedName = sanitizeName(basename(projectNameSource));
 
   const [gitVersion, tmuxVersion, repositoryResult, ...harnesses] = await Promise.all([
-    probeVersion(io, gitLocated, ["--version"], commandOptions),
-    probeVersion(io, tmuxLocated, ["-V"], commandOptions),
+    probeVersion(gitLocated, timeoutMs, (path) =>
+      io.runCommand(path, ["--version"], commandOptions),
+    ),
+    probeVersion(tmuxLocated, timeoutMs, async (path) => ({
+      status: "success",
+      stdout: await io.readTmuxVersion(path, commandOptions),
+    })),
     validCanonicalInput === null
       ? Promise.resolve({ status: "unknown" } as ReadinessCommandResult)
       : gitRun(["rev-parse", "--is-inside-work-tree"], validCanonicalInput),

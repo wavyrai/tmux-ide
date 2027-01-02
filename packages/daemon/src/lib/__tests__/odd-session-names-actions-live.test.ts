@@ -42,7 +42,7 @@ describe("a session with an odd name", () => {
       ...["new-session", "-d", "-x", "100", "-y", "30", "-s", "plain"],
       ...["-P", "-F", "#{session_id} #{window_id} #{pane_id}", "cat"],
     );
-    const [id = "", windowId = "", pane = ""] = made.split(" ");
+    const [id = "", , pane = ""] = made.split(" ");
     tmux("set-option", "-p", "-t", pane, "@tmux_ide_pane_id", "pane.first");
     const before = others();
     const registry = new WorkspaceRegistry({
@@ -56,11 +56,6 @@ describe("a session with an odd name", () => {
     const authority = new WorkspaceMultiplexerAuthority({
       ...{ daemonInstanceId: daemon, registry, tmuxAuthority },
     });
-    const adopt = (sessionName: string) =>
-      authority.adoptPaneInventory([
-        { sessionName, runtimePaneId: pane, windowId, semanticPaneId: "pane.first" },
-      ]);
-    adopt("plain");
     const request = (intent: Record<string, unknown>) => ({
       ...{ operationId: randomUUID(), expectedDaemonInstanceId: daemon },
       intent: { workspaceName: "live", ...intent } as never,
@@ -87,8 +82,11 @@ describe("a session with an odd name", () => {
         }),
       )) as unknown as { semanticPaneId: string };
       expect(panes()).toHaveLength(2);
-      await authority.mutate(
+      await authority.mutateResize(
         request({ verb: "workspace.pane.resize", ...first, axis: "cols", cells: 30 }),
+        // The daemon's transport puts its own session there as well.
+        () => async (args) =>
+          tmux(...args.map((arg) => (arg === `=${renamed.name}:` ? `${id}:` : arg))),
       );
       expect(tmux("display-message", "-p", "-t", pane, "#{pane_width}")).toBe("30");
       await authority.mutate(

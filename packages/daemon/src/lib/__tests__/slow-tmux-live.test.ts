@@ -18,8 +18,15 @@ import {
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { createTmuxProcessCounter } from "../../../test-support/tmux-process-counter.ts";
+import { fleetSessionIdForName } from "../../command-center/resources/fleet-catalog.ts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
-import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+import {
+  getDefaultWorkspaceRegistry,
+  WorkspaceRegistry,
+  _setDefaultWorkspaceRegistryForTests,
+} from "../workspace-registry.ts";
+import { endTestServer, testServer, type TestServer } from "../../../test-support/end-server.ts";
+import { sendSignal } from "../../../test-support/process-signal.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 
@@ -33,6 +40,7 @@ describe
     const waiting: Socket[] = [];
     let handle: EmbeddedDaemonHandle | null = null;
     let serverPid = 0;
+    const servers: TestServer[] = [];
     const tmuxProcesses = createTmuxProcessCounter(
       root,
       process.env.TMUX_IDE_TMUX_BIN ?? executable,
@@ -136,6 +144,7 @@ describe
       tmux("new-session", "-d", "-s", "work", "-c", root, "exec sleep 300");
       tmux("set-option", "-p", "-t", "=work:", "@tmux_ide_pane_id", "pane.one");
       serverPid = Number(tmux("display-message", "-p", "#{pid}"));
+      servers.push(testServer(serverPid));
       handle = await startEmbeddedDaemon({
         sessionName: "work",
         localBypassToken: ownerToken,
@@ -144,9 +153,11 @@ describe
     }, 30_000);
 
     afterAll(async () => {
-      if (serverPid) process.kill(serverPid, "SIGCONT");
+      if (serverPid) sendSignal(serverPid, "SIGCONT");
       for (const client of waiting) client.destroy();
       await handle?.stop({ gracefulMs: 100 }).catch(() => undefined);
+      for (const server of servers) await endTestServer(server);
+      // One that came in its place.
       spawnSync(executable, ["-S", socket, "kill-server"], { stdio: "ignore" });
       _setDefaultWorkspaceRegistryForTests(null);
       for (const [key, value] of saved) {
@@ -158,7 +169,7 @@ describe
 
     it("keeps running and never lists no sessions", async () => {
       expect((await catalog()).status).toBe(200);
-      process.kill(serverPid, "SIGSTOP");
+      sendSignal(serverPid, "SIGSTOP");
       try {
         // The check of the session may start late, and gives tmux 5 s.
         await pause(14_000);
@@ -173,7 +184,7 @@ describe
         // Long enough for a whole check of the session that is refused, too.
         await pause(8_000);
       } finally {
-        process.kill(serverPid, "SIGCONT");
+        sendSignal(serverPid, "SIGCONT");
         for (const client of waiting) client.destroy();
       }
       await vi.waitFor(
@@ -250,7 +261,7 @@ describe
         expect(socket.frames[0]).toMatchObject({ type: "hello", sessions: [] });
       };
       const limit = Math.min(900, Math.max(300, 5 * healthy.at(-1)!));
-      process.kill(serverPid, "SIGSTOP");
+      sendSignal(serverPid, "SIGSTOP");
       try {
         const room = await othersWhile(
           Promise.all([
@@ -267,7 +278,7 @@ describe
           expect(waited.at(-1)).toBeLessThan(limit);
         }
       } finally {
-        process.kill(serverPid, "SIGCONT");
+        sendSignal(serverPid, "SIGCONT");
         for (const client of waiting) client.destroy();
         for (const socket of sockets) socket.terminate();
       }
@@ -304,14 +315,14 @@ describe
         const { processes } = await tmuxProcesses.during(async () => {
           subscribe("http.server.request.start", onRequest);
           // Frozen until all ten wait, so that it doesn't matter how fast tmux or this machine is.
-          process.kill(serverPid, "SIGSTOP");
+          sendSignal(serverPid, "SIGSTOP");
           let answers: Promise<Response[]>;
           try {
             answers = Promise.all(Array.from({ length: 10 }, () => get(path)));
             await vi.waitFor(() => expect(arrived).toBe(10), { timeout: 3_000 });
             await pause(200);
           } finally {
-            process.kill(serverPid, "SIGCONT");
+            sendSignal(serverPid, "SIGCONT");
             unsubscribe("http.server.request.start", onRequest);
           }
           expect((await answers).map(({ status }) => status)).toEqual(Array(10).fill(200));
@@ -352,7 +363,11 @@ describe
       await handle!.stop({ gracefulMs: 100 });
       handle = await startEmbeddedDaemon({ localBypassToken: ownerToken, silent: true });
       serverPid = Number(tmux("display-message", "-p", "#{pid}"));
-      process.kill(serverPid, "SIGSTOP");
+      servers.push(testServer(serverPid));
+      const registry = getDefaultWorkspaceRegistry();
+      if (!registry.has("asked"))
+        registry.add({ name: "asked", sessionName: "two", projectDir: root });
+      sendSignal(serverPid, "SIGSTOP");
       try {
         await fill();
         const asked = [
@@ -361,12 +376,53 @@ describe
           "/api/resources/workspace-catalog?version=3",
         ];
         let answered = 0;
-        const answers = Promise.all(
-          asked.map(async (path) => {
+        const changes: [action: string, body: object][] = [
+          ["workspace.open", { projectDir: root }],
+          ["workspace.session.create", { displayName: "New", cwd: root }],
+          ["workspace.pane.create", { workspaceName: "asked", kind: "terminal" }],
+          ...[
+            { kind: "new-session", displayName: "Agent", cwd: root },
+            {
+              ...{ kind: "existing-session", placement: "window", targetSemanticPaneId: null },
+              ...{ fleetSessionId: fleetSessionIdForName("two"), inheritTargetCwd: false },
+              cwd: root,
+            },
+          ].map((target): [string, object] => [
+            "fleet.agent.provision",
+            {
+              ...{ command: "sleep 60", harness: "claude", displayTitle: "Agent", target },
+              expectedCatalogRevision: "0".repeat(20),
+            },
+          ]),
+        ];
+        const { apiBaseUrl, instanceId } = handle;
+        const answers = Promise.all([
+          ...asked.map(async (path) => {
             expect([path, (await get(path)).status]).toEqual([path, 503]);
             answered = performance.now();
           }),
-        );
+          ...changes.map(async ([action, body]) => {
+            const answer = await fetch(`${apiBaseUrl}/api/v2/action/${action}`, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${ownerToken}`,
+                "Content-Type": "application/json",
+                "X-Tmux-Ide-Operation-Id": randomUUID(),
+                "X-Tmux-Ide-Expected-Daemon-Instance-Id": instanceId,
+                "X-Tmux-Ide-Host-Client-Id": "embedded:slow-tmux",
+              },
+              body: JSON.stringify(body),
+            });
+            expect([action, await answer.json()]).toMatchObject([
+              action,
+              {
+                ok: false,
+                error: { code: "workspace_unavailable" },
+              },
+            ]);
+            answered = performance.now();
+          }),
+        ]);
         await pause(300);
         const began = performance.now();
         await handle.stop({ gracefulMs: 100 });
@@ -377,7 +433,7 @@ describe
         // The daemon gives tmux 5 s to take back its hooks. It was 33 s: 5.5 s for each of six calls.
         expect(stopped - began).toBeLessThan(10_000);
       } finally {
-        process.kill(serverPid, "SIGCONT");
+        sendSignal(serverPid, "SIGCONT");
         for (const client of waiting) client.destroy();
       }
     });

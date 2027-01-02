@@ -497,19 +497,12 @@ describe("TmuxAttachmentViewExecutor guarded execution", () => {
     },
   );
 
-  it("synchronously claims the PTY before yielding after the final daemon proof", async () => {
+  it("claims the PTY at once after the deadline was checked", async () => {
     const runner = new FakeRunner();
     const selectedPlan = plan();
     seed(runner, selectedPlan);
     let yielded = false;
     let began = false;
-    runner.before = (argv) => {
-      if (argv[0] === "list-panes" && argv[2] === "$12:@34") {
-        queueMicrotask(() => {
-          yielded = true;
-        });
-      }
-    };
     const executor = new TmuxAttachmentViewExecutor({
       runner,
       clientTransport: {
@@ -527,7 +520,12 @@ describe("TmuxAttachmentViewExecutor guarded execution", () => {
           };
         },
       },
-      now: () => 1_000,
+      now: () => {
+        queueMicrotask(() => {
+          yielded = true;
+        });
+        return 1_000;
+      },
     });
 
     await expect(

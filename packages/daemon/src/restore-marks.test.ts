@@ -1,5 +1,13 @@
-import { describe, expect, it } from "vitest";
-import { incompleteAdvice, othersAdvice, waitsAtPrompt } from "./restore-marks.ts";
+import { spawn } from "node:child_process";
+import { describe, expect, it, onTestFinished } from "vitest";
+import {
+  incompleteAdvice,
+  othersAdvice,
+  staysIdle,
+  waitsAtPrompt,
+  workDone,
+  workOfIdle,
+} from "./restore-marks.ts";
 
 const target = { client: "/opt/my tmux/tmux", socketPath: "/tmp/s", retry: "tmux-ide restore" };
 
@@ -60,5 +68,60 @@ describe("a shell at its prompt", () => {
     // A program in front, or a job behind the prompt.
     expect(waitsAtPrompt(table("42 7 Ss -zsh", "50 42 S sleep 600"), "42")).toBe(false);
     expect(waitsAtPrompt([], "42")).toBe(false);
+  });
+});
+
+describe("a session that nobody uses", () => {
+  const looks = (...answers: (string | null)[]) => {
+    let at = 0;
+    const look = () => answers[Math.min(at++, answers.length - 1)]!;
+    return staysIdle(look, async () => {});
+  };
+
+  it("does the same work at each look, also after its rc files", async () => {
+    expect(await looks("1")).toBe(true);
+    expect(await looks(null, "1", null, "2", "3")).toBe(true);
+  });
+
+  // Each look falls between two rounds of a loop.
+  it("is not one that looks idle each time but goes on working", async () => {
+    let work = 0;
+    expect(
+      await staysIdle(
+        () => String((work += 1)),
+        async () => {},
+      ),
+    ).toBe(false);
+    expect(await looks(null)).toBe(false);
+  });
+
+  it("has the work of every pane, or none when a pane is busy or can't be read", () => {
+    const table = ["42 7 Ss+ -zsh", "43 7 Ss+ -zsh", "44 7 Ss+ -zsh", "50 44 S+ vim"];
+    const work = (pids: readonly string[]) => `work of ${pids.join(" and ")}`;
+    expect(workOfIdle(["42\t", "43\t"], table, "zsh", work)).toBe("work of 42 and 43");
+    for (const panes of [[], ["42\t", "44\t"], ["42\t", "43\tvim"], ["42\t", "45\t"]])
+      expect(workOfIdle(panes, table, "zsh", work)).toBeNull();
+    const unread = () => {
+      throw new Error("ps did not answer");
+    };
+    expect(workOfIdle(["42\t"], table, "zsh", unread)).toBeNull();
+  });
+
+  it("is told from a loop of short programs by the work of its shell", async () => {
+    const shell = (script: string) => {
+      const child = spawn("/bin/sh", ["-c", script], { stdio: ["pipe", "ignore", "ignore"] });
+      onTestFinished(() => void child.kill("SIGKILL"));
+      return String(child.pid);
+    };
+    const waits = shell("read line; exit");
+    const loops = shell("while :; do /usr/bin/true; done");
+    const second = () => new Promise((resolve) => setTimeout(resolve, 1_000));
+    await second();
+    const before = { waits: workDone([waits]), loops: workDone([loops]) };
+    expect(before.waits).toContain(waits);
+    await second();
+    expect(workDone([waits])).toBe(before.waits);
+    expect(workDone([loops])).not.toBe(before.loops);
+    for (const pid of [waits, loops]) expect(workDone([waits, loops])).toContain(pid);
   });
 });

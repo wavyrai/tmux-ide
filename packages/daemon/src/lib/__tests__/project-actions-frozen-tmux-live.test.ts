@@ -11,9 +11,15 @@ import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { fleetSessionIdForName } from "../../command-center/resources/fleet-catalog.ts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { registerProject } from "../project-registry.ts";
-import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+import {
+  getDefaultWorkspaceRegistry,
+  WorkspaceRegistry,
+  _setDefaultWorkspaceRegistryForTests,
+} from "../workspace-registry.ts";
+import { processId, sendSignal } from "../../../test-support/process-signal.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 const BUILT_CLI = fileURLToPath(new URL("../../../../../bin/cli.js", import.meta.url));
@@ -43,11 +49,14 @@ describe
     const calls = join(root, "calls.log");
     /**
      * While one of these files is there, tmux freezes before a `kill-session`,
-     * after a `new-session`, before a text is typed, or before Enter.
+     * after a `new-session`, before one, before a new session gets its last
+     * mark, before a text is typed, or before Enter.
      */
     const freezeAt = {
       end: join(root, "freeze-end"),
       start: join(root, "freeze-start"),
+      ask: join(root, "freeze-ask"),
+      mark: join(root, "freeze-mark"),
       text: join(root, "freeze-text"),
       enter: join(root, "freeze-enter"),
     };
@@ -72,13 +81,18 @@ describe
       readFileSync(calls, "utf8")
         .split("\n")
         .filter((line) => line.includes(` ${command} `)).length;
-    const post = async (path: string, body: object = {}) => {
+    /** The same quoted, in a command that checks its server first. The updater has its own one. */
+    const asked = (command: string) =>
+      readFileSync(calls, "utf8")
+        .split("\n")
+        .filter((line) => line.includes(command) && !line.includes("_tmux-ide")).length;
+    const post = async (path: string, body: object = {}, operation: string = randomUUID()) => {
       const answer = await fetch(`${handle!.apiBaseUrl}${path}`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${ownerToken}`,
           "Content-Type": "application/json",
-          "X-Tmux-Ide-Operation-Id": randomUUID(),
+          "X-Tmux-Ide-Operation-Id": operation,
           "X-Tmux-Ide-Expected-Daemon-Instance-Id": handle!.instanceId,
           "X-Tmux-Ide-Host-Client-Id": "embedded:frozen-project",
         },
@@ -106,17 +120,17 @@ describe
 
     /** tmux goes on by itself after a while, or a daemon that waits for it would stop this test too. */
     const thawLater = () => {
-      const line = `sleep 40; kill -CONT ${serverPid}`;
+      const line = `sleep 40; kill -CONT ${processId(serverPid)}`;
       thaw = spawn("/bin/sh", ["-c", line], { stdio: "ignore", detached: true });
     };
     const freeze = () => {
       thawLater();
-      process.kill(serverPid, "SIGSTOP");
+      sendSignal(serverPid, "SIGSTOP");
     };
     const goOn = () => {
       if (thaw?.pid) process.kill(-thaw.pid, "SIGKILL");
       thaw = null;
-      if (serverPid) process.kill(serverPid, "SIGCONT");
+      if (serverPid) sendSignal(serverPid, "SIGCONT");
       for (const client of waiting.splice(0)) client.destroy();
     };
     /** Connects until the system refuses. On Linux the next client waits, on macOS it is refused. */
@@ -144,7 +158,9 @@ case " $* " in
 *" kill-session "*) [ -f '${freezeAt.end}' ] && kill -STOP $(cat '${root}/pid') ;;
 *" send-keys "*" Enter "*) [ -f '${freezeAt.enter}' ] && kill -STOP $(cat '${root}/pid') ;;
 *" send-keys "*) [ -f '${freezeAt.text}' ] && kill -STOP $(cat '${root}/pid') ;;
-*" new-session "*)
+*if-shell*set-option*@tmux_ide_workspace_name*|*if-shell*set-option*@tmux_ide_adopted*) [ -f '${freezeAt.mark}' ] && kill -STOP $(cat '${root}/pid') ;;
+*if-shell*new-session*|*if-shell*new-window*|*if-shell*split-window*|*" new-session "*)
+  [ -f '${freezeAt.ask}' ] && kill -STOP $(cat '${root}/pid')
   if [ -f '${freezeAt.start}' ]; then
     '${executable}' "$@"; result=$?
     kill -STOP $(cat '${root}/pid')
@@ -190,7 +206,7 @@ exec '${executable}' "$@"
         if (name !== "loose") await registerProject({ dir: folder, name });
       }
       tmux("new-session", "-d", "-s", "loose", "-c", join(root, "loose"), "exec cat");
-      serverPid = Number(tmux("display-message", "-p", "#{pid}"));
+      serverPid = processId(tmux("display-message", "-p", "#{pid}"));
       writeFileSync(join(root, "pid"), String(serverPid));
       handle = await startEmbeddedDaemon({ localBypassToken: ownerToken, silent: true });
       if (!registry.has("work"))
@@ -216,7 +232,7 @@ exec '${executable}' "$@"
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;
       }
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     });
 
     describe.each([
@@ -242,6 +258,251 @@ exec '${executable}' "$@"
         expect(sessions()).toEqual(before);
         expect([called("new-session"), called("kill-session")]).toEqual(done);
       });
+    });
+
+    describe("a new session", () => {
+      let count = 0;
+      /** A folder and a name that no other test uses. */
+      const wanted = (action: string): [path: string, body: object] => {
+        const folder = join(root, `new-${(count += 1)}`);
+        mkdirSync(folder);
+        const body =
+          action === "workspace.open"
+            ? { projectDir: folder }
+            : { displayName: `New ${count}`, cwd: folder };
+        return [`/api/v2/action/${action}`, body];
+      };
+      // The daemon's own updater can start beside it.
+      const added = (before: string[]) =>
+        sessions().filter((line) => !before.includes(line) && !line.startsWith("_tmux-ide"));
+      const unavailable = (message: RegExp) => ({
+        ok: false,
+        error: { code: "workspace_unavailable", message: expect.stringMatching(message) },
+      });
+
+      describe.each(["workspace.open", "workspace.session.create"])("%s", (action) => {
+        it.each([
+          ["room", async () => {}],
+          ["no room", fillQueue],
+        ])("starts nothing when the queue has %s, and says so", async (_, fill) => {
+          const [path, body] = wanted(action);
+          const before = sessions();
+          const made = asked("new-session");
+          freeze();
+          await fill();
+          const answer = await besideOthers(post(path, body));
+          goOn();
+          expect(answer.body).toMatchObject(
+            unavailable(/^tmux does not answer, so nothing was started/u),
+          );
+          await pause(500);
+          expect(sessions()).toEqual(before);
+          expect(asked("new-session")).toBe(made);
+          expect((await post(path, body)).body).toMatchObject({ result: { outcome: "created" } });
+          expect(added(before)).toHaveLength(1);
+        });
+
+        it.each([
+          ["is asked for it", freezeAt.ask, true, "replayed"],
+          ["is asked for it", freezeAt.ask, false, "adopted"],
+          ["made it", freezeAt.start, false, "adopted"],
+          ["has nearly finished it", freezeAt.mark, false, "adopted"],
+        ])("makes one when tmux freezes once it %s (%#)", async (_, file, same, outcome) => {
+          const [path, body] = wanted(action);
+          const before = sessions();
+          const made = asked("new-session");
+          const operation = randomUUID();
+          writeFileSync(file, "");
+          thawLater();
+          const answer = await besideOthers(post(path, body, operation));
+          expect(answer.body).toMatchObject(
+            unavailable(/^tmux stopped answering, so nobody knows whether the new session/u),
+          );
+          rmSync(file);
+          goOn();
+          const [left] = await vi.waitFor(() => {
+            expect(added(before)).toHaveLength(1);
+            return added(before);
+          });
+          // The same request again, or the next click.
+          const result = { outcome: action === "workspace.open" ? "reopened" : outcome };
+          const again = await post(path, body, same ? operation : undefined);
+          expect(again.body).toMatchObject({ ok: true, result });
+          expect(added(before)).toEqual([left]);
+          expect(asked("new-session")).toBe(made + 1);
+          const [name] = left!.split(" ");
+          const mark =
+            action === "workspace.open" ? "@tmux_ide_workspace_name" : "@tmux_ide_adopted";
+          expect(tmux("show-options", "-v", "-t", `=${name}:`, mark)).not.toBe("");
+        });
+      });
+    });
+
+    describe("a new agent or pane", () => {
+      let count = 0;
+      const catalog = async () => {
+        const answer = await fetch(`${handle!.apiBaseUrl}/api/resources/fleet-catalog`, {
+          headers: { Authorization: `Bearer ${ownerToken}` },
+        });
+        return (await answer.json()) as {
+          catalogRevision: string;
+          sessions: { sessionId: string; agents: { agentId: string }[] }[];
+        };
+      };
+      const existing = (placement: string) => ({
+        ...{ kind: "existing-session", placement, cwd: root, inheritTargetCwd: false },
+        fleetSessionId: fleetSessionIdForName("loose"),
+        targetSemanticPaneId: placement === "window" ? null : "pane.loose",
+      });
+      const wanted: Record<string, () => Promise<[path: string, body: object]>> = {
+        "an agent in a new session": async () => [
+          "/api/v2/action/fleet.agent.provision",
+          { target: { kind: "new-session", displayName: `Agent ${(count += 1)}`, cwd: root } },
+        ],
+        "an agent in a window": async () => [
+          "/api/v2/action/fleet.agent.provision",
+          { target: existing("window") },
+        ],
+        "an agent in a split": async () => [
+          "/api/v2/action/fleet.agent.provision",
+          { target: existing("split-h") },
+        ],
+        "a window": async () => [
+          "/api/v2/action/workspace.pane.create",
+          { workspaceName: "loose", kind: "terminal", displayTitle: `Pane ${(count += 1)}` },
+        ],
+        "a split": async () => [
+          "/api/v2/action/workspace.pane.create",
+          {
+            ...{ workspaceName: "loose", kind: "terminal", displayTitle: `Pane ${(count += 1)}` },
+            placement: {
+              ...{ kind: "split", direction: "right", targetSemanticPaneId: "pane.loose" },
+            },
+          },
+        ],
+      };
+      const prepared = async (what: string) => {
+        const [path, body] = await wanted[what]!();
+        if (!path.endsWith("provision")) return { path, body: async () => body };
+        const agent = { command: "sleep 600", harness: "claude", displayTitle: `Agent ${count}` };
+        const revision = async () => (await catalog()).catalogRevision;
+        const first = await revision();
+        let asked = false;
+        // Somebody who asks again has looked again.
+        const next = async () => {
+          const expectedCatalogRevision = asked ? await revision() : first;
+          asked = true;
+          return { ...body, ...agent, expectedCatalogRevision };
+        };
+        return { path, body: next };
+      };
+      const all = () =>
+        tmux("list-panes", "-a", "-F", "#{session_name} #{pane_id}")
+          .split("\n")
+          .filter((line) => !line.startsWith("_tmux-ide"));
+      const made = () => asked("new-window") + asked("split-window") + asked("new-session");
+
+      beforeAll(() => {
+        tmux("resize-window", "-t", "=loose:", "-x", "400", "-y", "50");
+        tmux("set-option", "-t", "=loose:", "@tmux_ide_adopted", "1");
+        const pane = tmux("display-message", "-p", "-t", "=loose:", "#{pane_id}");
+        tmux("set-option", "-p", "-t", pane, "@tmux_ide_pane_id", "pane.loose");
+        const registry = getDefaultWorkspaceRegistry();
+        if (!registry.has("loose"))
+          registry.add({ name: "loose", sessionName: "loose", projectDir: join(root, "loose") });
+      });
+
+      describe.each(Object.keys(wanted))("%s", (what) => {
+        it.each([
+          ["room", async () => {}],
+          ["no room", fillQueue],
+        ])("isn't made when the queue has %s, and the answer says so", async (_, fill) => {
+          const { path, body } = await prepared(what);
+          const [before, count, first] = [all(), made(), await body()];
+          freeze();
+          await fill();
+          const answer = await besideOthers(post(path, first));
+          goOn();
+          expect(answer.body).toMatchObject({
+            ok: false,
+            error: {
+              code: "workspace_unavailable",
+              message: expect.stringMatching(/^tmux does not answer, so nothing was started/u),
+            },
+          });
+          await pause(500);
+          expect(all()).toEqual(before);
+          expect(made()).toBe(count);
+        });
+
+        it.each([
+          ["is asked for it", freezeAt.ask],
+          ["made it", freezeAt.start],
+        ])("is made once when tmux freezes once it %s", async (_, file) => {
+          const { path, body } = await prepared(what);
+          const [before, count, first] = [all(), made(), await body()];
+          writeFileSync(file, "");
+          thawLater();
+          const operation = randomUUID();
+          const answer = await besideOthers(post(path, first, operation));
+          expect(answer.body).toMatchObject({
+            ok: false,
+            error: {
+              code: "workspace_unavailable",
+              message: expect.stringMatching(
+                /^tmux stopped answering, so nobody knows whether the (agent was started|new pane)/u,
+              ),
+            },
+          });
+          rmSync(file);
+          goOn();
+          const added = () => all().filter((line) => !before.includes(line));
+          const left = await vi.waitFor(() => {
+            expect(added()).toHaveLength(1);
+            return added();
+          });
+          // Another request gets an agent, but a terminal only its own.
+          const next = path.endsWith("provision") ? randomUUID() : operation;
+          const again = await post(path, await body(), next);
+          expect(again.body).toMatchObject({ ok: true, result: { outcome: "created" } });
+          expect(added()).toEqual(left);
+          expect(made()).toBe(count + 1);
+          const [, pane] = left[0]!.split(" ");
+          expect(tmux("show-options", "-pqv", "-t", pane!, "@tmux_ide_unfinished")).toBe("");
+          expect(tmux("show-options", "-pqv", "-t", pane!, "@tmux_ide_pane_id")).not.toBe("");
+          tmux("kill-pane", "-t", pane!);
+        });
+      });
+
+      it.each(["stop", "restart", "kill"])(
+        "lets an agent be when it can't %s it",
+        async (mutation) => {
+          const { path, body } = await prepared("an agent in a window");
+          expect((await post(path, await body())).body).toMatchObject({ ok: true });
+          const { catalogRevision, sessions } = await catalog();
+          const { sessionId, agents } = sessions.find(
+            (session) => session.sessionId === fleetSessionIdForName("loose"),
+          )!;
+          const before = tmux("list-panes", "-a", "-F", "#{pane_id} #{pane_pid}");
+          freeze();
+          const answer = await besideOthers(
+            post("/api/v2/action/fleet.agent.mutate", {
+              ...{ fleetSessionId: sessionId, agentId: agents.at(-1)!.agentId, mutation },
+              expectedCatalogRevision: catalogRevision,
+            }),
+          );
+          goOn();
+          expect(answer.body).toMatchObject({
+            ok: false,
+            error: {
+              code: "workspace_unavailable",
+              message: expect.stringMatching(/^tmux doesn't say/u),
+            },
+          });
+          await pause(500);
+          expect(tmux("list-panes", "-a", "-F", "#{pane_id} #{pane_pid}")).toBe(before);
+        },
+      );
     });
 
     it.each([

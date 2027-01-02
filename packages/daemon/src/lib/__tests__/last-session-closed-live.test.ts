@@ -30,6 +30,7 @@ import { CLAUDE_CODE_HARNESS } from "../../chat/chat-service.ts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
 import { watchEventLoop } from "./event-loop-gap.ts";
+import { sendSignal } from "../../../test-support/process-signal.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 // The run's tmux guard keeps named sockets in its own directory, so that is
@@ -166,12 +167,12 @@ describe
     });
 
     afterAll(async () => {
-      if (firstPid && alive(firstPid)) process.kill(firstPid, "SIGCONT");
+      if (firstPid && alive(firstPid)) sendSignal(firstPid, "SIGCONT");
       bridge?.terminate();
       lane?.terminate();
       await handle?.stop({ gracefulMs: 100 }).catch(() => undefined);
       spawnSync(executable, ["-L", socketName, "kill-server"], { stdio: "ignore" });
-      for (const pid of agentsAlive()) process.kill(pid, "SIGKILL");
+      for (const pid of agentsAlive()) sendSignal(pid, "SIGKILL");
       _setDefaultWorkspaceRegistryForTests(null);
       for (const [key, value] of saved) {
         if (value === undefined) delete process.env[key];
@@ -209,7 +210,7 @@ describe
 
     it("stays online while tmux is frozen", async () => {
       expect(await handle!.tmuxAuthorityReplaced!()).toBe(false);
-      process.kill(firstPid, "SIGSTOP");
+      sendSignal(firstPid, "SIGSTOP");
       try {
         const loop = watchEventLoop();
         for (const until = Date.now() + 8_000; Date.now() < until; await pause(100))
@@ -219,7 +220,7 @@ describe
         expect(await handle!.tmuxAuthorityReplaced!()).toBe(false);
         expect(handle!.ownTmuxServerGone!()).toBe(false);
       } finally {
-        process.kill(firstPid, "SIGCONT");
+        sendSignal(firstPid, "SIGCONT");
       }
       expect(serverPid()).toBe(firstPid);
     });
@@ -233,7 +234,7 @@ describe
         await pause(2_500);
         expect(await state()).toBe("online");
       } finally {
-        process.kill(firstPid, "SIGUSR1"); // tmux makes its socket again
+        sendSignal(firstPid, "SIGUSR1"); // tmux makes its socket again
       }
       await vi.waitFor(() => expect(serverPid()).toBe(firstPid));
     });

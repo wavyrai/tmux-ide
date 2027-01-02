@@ -3,10 +3,13 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { startsPlaceholder } from "./__fixtures__/fake-chat-tmux.js";
 import type { TmuxRun } from "./chat-panes.js";
 import {
   bench,
+  chatOption,
   hasTmux,
+  paneFacts,
   paneProcesses,
   paneRuns,
   useChatBenchHooks,
@@ -162,23 +165,61 @@ describe
       expect(runtime.service.list()).toEqual([]);
     });
 
-    it("a stamp that cannot be set closes the chat and its pane (#922 review)", async () => {
+    it("finds and finishes its pane when tmux's answer got lost (#1238)", async () => {
       const b = bench();
       const runtime = await b.start();
       const run = runtime["server"].current!.run;
-      (runtime["server"].current as { run: TmuxRun }).run = (args) => {
-        if (args[0] === "set-option" && args.includes("@tmux_ide_pane_id"))
-          throw new Error("no stamp");
+      let lost: "answer" | "marks" = "answer";
+      (runtime["server"].current as { run: TmuxRun }).run = async (args) => {
+        if (!startsPlaceholder(args)) return run(args);
+        // Without the marks: as when a hook of the user ends the command line half-way.
+        await run(lost === "marks" ? args.slice(0, args.indexOf(";")) : args);
+        return "";
+      };
+      for (lost of ["answer", "marks"] as const) {
+        const created = await runtime.create({
+          operationId: `op-lost-${lost}`,
+          intent: { target: { pane: b.target.sourcePane }, harness: "custom", placement: "right" },
+        });
+        const facts = paneFacts(b, created.pane);
+        expect(chatOption(facts.option, facts.pid)?.chatId).toBe(created.chatId);
+        const option = (name: string) =>
+          b.run(["show-options", "-p", "-v", "-t", created.pane, name]).trim();
+        expect(option("remain-on-exit")).toBe("on");
+        expect(option("@tmux_ide_pane_id")).toBe(created.semanticPaneId);
+        expect(runtime.panes.trackedPane(created.chatId)).toBe(created.pane);
+      }
+      expect(b.run(["list-panes", "-a", "-F", "x"]).trim().split("\n")).toHaveLength(3);
+    });
+
+    it("here leaves a pane alone when its process changed after the look (#1238)", async () => {
+      const b = bench();
+      const runtime = await b.start();
+      const pane = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+        .trim();
+      await waitForIdleShell(b, pane);
+      const run = runtime["server"].current!.run;
+      const pid = () => b.run(["display-message", "-p", "-t", pane, "#{pane_pid}"]).trim();
+      let changed = "";
+      (runtime["server"].current as { run: TmuxRun }).run = async (args) => {
+        if (startsPlaceholder(args)) {
+          b.run(["respawn-pane", "-k", "-t", pane, "sleep", "600"]);
+          changed = pid();
+        }
         return run(args);
       };
-      const before = b.run(["list-panes", "-a", "-F", "#{pane_id}"]).trim();
       await expect(
         runtime.create({
-          operationId: "op-s1",
-          intent: { target: { pane: b.target.sourcePane }, harness: "custom", placement: "right" },
+          operationId: "op-changed",
+          intent: { target: { pane }, harness: "custom", placement: "here" },
         }),
-      ).rejects.toMatchObject({ code: "pane_creation_failed" });
-      expect(b.run(["list-panes", "-a", "-F", "#{pane_id}"]).trim()).toBe(before);
+      ).rejects.toMatchObject({
+        code: "pane_creation_failed",
+        message: "The pane changed while the chat started, so it was left alone.",
+      });
+      expect(pid()).toBe(changed);
+      expect(b.run(["show-options", "-p", "-v", "-t", pane, "remain-on-exit"]).trim()).toBe("");
       expect(runtime.service.list()).toEqual([]);
     });
 
@@ -697,6 +738,7 @@ describe
           commandLine: (asked) => (String(asked) === pid ? line : "bash -l"),
           shellChildren: () => (kids === null ? null : [...kids]),
           foregroundGroup: () => child,
+          workDone: () => "0:00.01",
         });
         const create = runtime.create({
           operationId,
@@ -731,7 +773,7 @@ describe
       b.run(["set-environment", "-g", "ENV", rc]);
       const asyncReads: string[] = [];
       const runtime = await b.start({
-        runAsync: (args) =>
+        run: (args) =>
           new Promise((resolve, reject) => {
             asyncReads.push(args[0] ?? "");
             execFile("tmux", ["-S", b.tmuxSocket, ...args], { encoding: "utf8" }, (error, out) =>
@@ -739,14 +781,6 @@ describe
             );
           }),
       });
-      // Count the blocking reads of the pane's facts while `here` decides.
-      const run = runtime["server"].current!.run;
-      let syncFactsReads = 0;
-      (runtime["server"].current as { run: TmuxRun }).run = (args) => {
-        if (args[0] === "display-message" && String(args[4]).includes("#{pane_current_command}"))
-          syncFactsReads += 1;
-        return run(args);
-      };
       const fresh = b
         .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
         .trim();
@@ -760,11 +794,9 @@ describe
       });
       delay.disable();
       expect(created.pane).toBe(fresh);
-      // It waited for the rc file, re-reading through runAsync...
+      // It waited for the rc file, re-reading again and again.
       expect(Date.now() - started).toBeGreaterThan(200);
       expect(asyncReads.filter((verb) => verb === "display-message").length).toBeGreaterThan(1);
-      // ...and read the pane's facts synchronously only once, before the wait.
-      expect(syncFactsReads).toBe(1);
       // No single stall of the loop while it waited (sync ps and tmux calls
       // block for tens of ms each).
       expect(delay.max / 1e6).toBeLessThan(250);
@@ -781,7 +813,7 @@ describe
       b.run(["set-environment", "-g", "ENV", rc]);
       const factsReads: number[] = [];
       const runtime = await b.start({
-        runAsync: (args) =>
+        run: (args) =>
           new Promise((resolve, reject) => {
             if (args[0] === "display-message") factsReads.push(Date.now());
             execFile("tmux", ["-S", b.tmuxSocket, ...args], { encoding: "utf8" }, (error, out) =>
@@ -848,16 +880,36 @@ describe
       ).rejects.toMatchObject({ code: "bad_request" });
     }, 120_000);
 
+    it("here never ends a fast loop in the pane's shell (#1198)", async () => {
+      const b = bench();
+      const runtime = await b.start();
+      const pane = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+        .trim();
+      await waitForIdleShell(b, pane);
+      const shell = b.run(["display-message", "-p", "-t", pane, "#{pane_pid}"]);
+      b.run(["send-keys", "-t", pane, "while :; do /usr/bin/true; done", "Enter"]);
+      await new Promise((resolve) => setTimeout(resolve, 3_500));
+      for (let attempt = 0; attempt < 20; attempt += 1)
+        await expect(
+          runtime.create({
+            operationId: `op-loop-${attempt}`,
+            intent: { target: { pane }, harness: "custom", placement: "here" },
+          }),
+        ).rejects.toMatchObject({ code: "bad_request" });
+      expect(b.run(["display-message", "-p", "-t", pane, "#{pane_pid}"])).toBe(shell);
+    }, 120_000);
+
     it("the idle check's edges (#922 review 3)", async () => {
       const b = bench();
       const runtime = await b.start();
       const run = runtime["server"].current!.run;
       let blankShellOption = false;
       let blankForeground = false;
-      (runtime["server"].current as { run: TmuxRun }).run = (args) => {
+      (runtime["server"].current as { run: TmuxRun }).run = async (args) => {
         if (blankShellOption && args[0] === "show-options" && args.includes("default-shell"))
           throw new Error("injected");
-        const out = run(args);
+        const out = await run(args);
         if (
           blankForeground &&
           args[0] === "display-message" &&
@@ -937,19 +989,12 @@ describe
         await waitForIdleShell(b, pane);
         return pane;
       };
-      const alive = (pane: string): boolean =>
-        b
-          .run(["list-panes", "-s", "-t", b.target.session, "-F", "#{pane_id}"])
-          .split("\n")
-          .includes(pane);
       const runtime = await b.start();
       const run = runtime["server"].current!.run;
-      let fail: ((args: readonly string[]) => "throw" | "empty" | null) | null = null;
-      (runtime["server"].current as { run: TmuxRun }).run = (args) => {
-        const how = fail?.(args) ?? null;
-        if (how === "throw") throw new Error("injected");
-        const out = run(args);
-        return how === "empty" ? "" : out;
+      let fail: ((args: readonly string[]) => "throw" | null) | null = null;
+      (runtime["server"].current as { run: TmuxRun }).run = async (args) => {
+        if (fail?.(args)) throw new Error("injected");
+        return run(args);
       };
       // window and right never touch the target pane's process.
       const kept = await split();
@@ -966,39 +1011,11 @@ describe
         intent: { target: { pane: taken }, harness: "custom", placement: "here" },
       });
       expect(b.run(["show-options", "-p", "-v", "-t", taken, "remain-on-exit"]).trim()).toBe("on");
-      // The id stamp fails on a taken-over pane: the pane stays.
-      const unstamped = await split();
-      fail = (args) =>
-        args[0] === "set-option" && args.includes("@tmux_ide_pane_id") ? "throw" : null;
-      await expect(
-        runtime.create({
-          operationId: "op-w3",
-          intent: { target: { pane: unstamped }, harness: "custom", placement: "here" },
-        }),
-      ).rejects.toMatchObject({ code: "pane_creation_failed" });
-      expect(alive(unstamped)).toBe(true);
-      // The placeholder's pid can't be read: the pane gets a shell back, without remain-on-exit.
-      const lost = await split();
-      fail = (args) => (args[0] === "respawn-pane" && args.includes(";") ? "empty" : null);
-      await expect(
-        runtime.create({
-          operationId: "op-w4",
-          intent: { target: { pane: lost }, harness: "custom", placement: "here" },
-        }),
-      ).rejects.toMatchObject({ code: "pane_creation_failed" });
-      fail = null;
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      expect(alive(lost)).toBe(true);
-      expect(b.run(["show-options", "-p", "-v", "-t", lost, "remain-on-exit"]).trim()).toBe("");
-      // What it got back is a shell, not the closed chat's placeholder.
-      expect(b.run(["display-message", "-p", "-t", lost, "#{pane_start_command}"])).not.toMatch(
-        / chat chat_/u,
-      );
       // The placeholder's respawn itself fails: the pane's own process keeps
       // running, and the give-back leaves it alone.
       const busy = await split();
       const busyPid = b.run(["display-message", "-p", "-t", busy, "#{pane_pid}"]).trim();
-      fail = (args) => (args[0] === "respawn-pane" && args.includes(";") ? "throw" : null);
+      fail = (args) => (startsPlaceholder(args) ? "throw" : null);
       await expect(
         runtime.create({
           operationId: "op-w5",
@@ -1032,9 +1049,10 @@ describe
       const runtime = await b.start();
       const run = runtime["server"].current!.run;
       // The placeholder exits at once and its pid is never read: the pane is dead.
-      (runtime["server"].current as { run: TmuxRun }).run = (args) => {
-        if (args[0] === "respawn-pane" && args.includes(";")) {
-          run(["respawn-pane", "-k", "-t", pane, "true"]);
+      (runtime["server"].current as { run: TmuxRun }).run = async (args) => {
+        if (startsPlaceholder(args)) {
+          await run(["set-option", "-p", "-t", pane, "remain-on-exit", "on"]);
+          await run(["respawn-pane", "-k", "-t", pane, "true"]);
           return "";
         }
         return run(args);

@@ -21,6 +21,7 @@ import { INTERNAL_SEND_OPERATION_OPTION } from "./tmux-interaction-options.ts";
 import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts";
 import { createPinnedWorkspaceTmuxAsyncRunner } from "./workspace-pane-creation.ts";
 import { WorkspaceRegistry } from "./workspace-registry.ts";
+import { sendSignal } from "../../test-support/process-signal.ts";
 
 /** Sends and reads on a private tmux that is slow, frozen or gone (#1119). */
 
@@ -56,8 +57,8 @@ describe.skipIf(!executable).sequential("sends and reads, live tmux", () => {
     const b = tmux("split-window", "-d", "-t", a, "-P", "-F", "#{pane_id}", "cat");
     tmux("set-option", "-p", "-t", a, "@tmux_ide_pane_id", "pane.a");
     tmux("set-option", "-p", "-t", b, "@tmux_ide_pane_id", "pane.b");
-    const freeze = () => process.kill(Number(pid), "SIGSTOP");
-    const thaw = () => process.kill(Number(pid), "SIGCONT");
+    const freeze = () => sendSignal(pid, "SIGSTOP");
+    const thaw = () => sendSignal(pid, "SIGCONT");
 
     const registry = new WorkspaceRegistry({
       dir: join(dir, "registry"),
@@ -165,6 +166,25 @@ describe.skipIf(!executable).sequential("sends and reads, live tmux", () => {
     expect(await slowSend).toBeGreaterThan(3_500);
     expect(await r.read("a")).toContain("SLOW");
     expect(loop.stop()).toBeLessThan(LOOP_LIMIT_MS);
+  });
+
+  it("keeps a read to itself when tmux says afterwards that its reader has no right", async () => {
+    const r = await rig();
+    let looks = 0;
+    const intent = {
+      ...{ verb: "workspace.pane.read", workspaceName: "work" },
+      ...{ semanticPaneId: "pane.a", origin: "sdk" },
+    } as const;
+    const answer = r.executor.submit(randomUUID(), intent, {
+      origin: "sdk",
+      // At first, right before the capture, and once the text is there.
+      authorizeBeforeEffect: async () => {
+        await pause(1);
+        if ((looks += 1) === 3) throw new Error("revoked");
+      },
+    });
+    await expect(answer).rejects.toMatchObject({ outcome: "rejected" });
+    expect(looks).toBe(3);
   });
 
   it("calls a send to a frozen tmux unknown, and does not send it twice", async () => {

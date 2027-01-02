@@ -1,12 +1,14 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { realpathSync, renameSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   createPinnedWorkspaceTmuxRunner,
   createPinnedWorkspaceTmuxAsyncRunner,
 } from "./workspace-pane-creation.ts";
 import { createTmuxAuthorityReplacementProbe } from "./tmux-authority-replacement.ts";
+import { sendSignal } from "../../test-support/process-signal.ts";
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 
@@ -32,7 +34,7 @@ describe.skipIf(!hasTmux)("named tmux authority replacement", () => {
       const probe = createTmuxAuthorityReplacementProbe(authority, oldRun);
       const pid = Number(native(["display-message", "-p", "#{pid}"]));
       expect(await probe()).toBe(false);
-      process.kill(pid, "SIGUSR1");
+      sendSignal(pid, "SIGUSR1");
       await expect.poll(probe).toBe(true);
       expect(Number(native(["display-message", "-p", "#{pid}"]))).toBe(pid);
       expect(() => oldRun(["list-sessions"])).toThrow();
@@ -111,6 +113,32 @@ describe.skipIf(!hasTmux)("named tmux authority replacement", () => {
         env: { TERM: "xterm-256color" },
       });
       if (ownedSocket) rmSync(ownedSocket, { force: true });
+    }
+  });
+
+  it("recognizes a recreated socket with an accent in its path, on a server that came late", async () => {
+    const executablePath = realpathSync(
+      execFileSync("which", ["tmux"], { encoding: "utf8" }).trim(),
+    );
+    const root = realpathSync(mkdtempSync("/tmp/tmi-w\u00f6rk-"));
+    const socket = join(root, "s");
+    const env = { TERM: "xterm-256color" };
+    const native = (...args: string[]) =>
+      execFileSync(executablePath, ["-S", socket, "-f", "/dev/null", ...args], {
+        encoding: "utf8",
+        env,
+      }).trimEnd();
+    const authority = { executablePath, socketSelector: { kind: "path" as const, path: socket } };
+    const probe = createTmuxAuthorityReplacementProbe(authority, null);
+    try {
+      expect(await probe()).toBe(false);
+      native("new-session", "-d", "-s", "owned", "exec sleep 300");
+      expect(await probe()).toBe(false);
+      sendSignal(native("display-message", "-p", "#{pid}"), "SIGUSR1");
+      await expect.poll(probe).toBe(true);
+    } finally {
+      spawnSync(executablePath, ["-S", socket, "kill-server"], { stdio: "ignore", env });
+      rmSync(root, { recursive: true, force: true });
     }
   });
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { PtyAdapter, PtyProcess, PtySpawnInput, PtySpawnListeners } from "../PtyAdapter.ts";
 import { PtyTmuxAttachmentLauncher } from "../attachments/pty-tmux-attachment-launcher.ts";
 import {
@@ -244,7 +244,7 @@ describe("PtyTmuxAttachmentLauncher", () => {
     expect(proofCalls[0]!.env).not.toHaveProperty("PATH");
     expect(proofCalls[0]!.env).not.toHaveProperty("TMUX_TMPDIR");
     expect(proofCalls[0]!.env).not.toHaveProperty("SECRET_TOKEN");
-    expect(proofCalls[0]!.argv.slice(0, 3)).toEqual(["-u", "-L", "owned-socket"]);
+    expect(proofCalls[0]!.argv.slice(0, 3)).toEqual(["-L", "owned-socket", "-N"]);
     transport.disposeAll();
   });
 
@@ -296,6 +296,36 @@ describe("PtyTmuxAttachmentLauncher", () => {
     expect(transport.claim(attempt)).toBeNull();
   });
 
+  it("gives up the question to tmux when the client ends, and a late proof changes nothing", async () => {
+    const adapter = new MockPtyAdapter();
+    const selectedPlan = plan();
+    let answer = (_: { status: "ok"; stdout: string }) => {};
+    let asked: AbortSignal | undefined;
+    const schedule = vi.fn(() => () => {});
+    const transport = launcher(adapter, new ProofRunner(), {
+      schedule,
+      proofRunner: {
+        run: (_, signal) => {
+          asked = signal;
+          return new Promise((resolve) => (answer = resolve));
+        },
+      },
+    });
+    const attempt = transport.beginGuardedAttach(input(selectedPlan));
+    await vi.waitFor(() => expect(asked).toBeDefined());
+    const client = adapter.lastSpawned()!;
+    client.emitExit({ exitCode: 1, signal: null });
+    await expect(attempt.outcome).resolves.toEqual({ status: "failed" });
+    expect(asked!.aborted).toBe(true);
+    answer({
+      status: "ok",
+      stdout: `${client.pid}\t${selectedPlan.identity.viewSessionName}\n`,
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(transport.claim(attempt)).toBeNull();
+    expect(schedule).not.toHaveBeenCalled();
+  });
+
   it("fails closed on synchronous exit and on a bounded readiness timeout", async () => {
     class SynchronousExitAdapter extends MockPtyAdapter {
       override spawnSync(spawnInput: PtySpawnInput, listeners?: PtySpawnListeners): PtyProcess {
@@ -324,8 +354,7 @@ describe("PtyTmuxAttachmentLauncher", () => {
       },
     });
     const timedOut = timeoutTransport.beginGuardedAttach(input());
-    await Promise.resolve();
-    expect(scheduled).toHaveLength(1);
+    await vi.waitFor(() => expect(scheduled).toHaveLength(1));
     now = 10;
     scheduled.shift()!();
     await expect(timedOut.outcome).resolves.toEqual({ status: "failed" });

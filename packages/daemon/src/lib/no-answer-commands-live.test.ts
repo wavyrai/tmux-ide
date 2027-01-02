@@ -18,6 +18,8 @@ import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { endTestServer, testServer, type TestServer } from "../../test-support/end-server.ts";
+import { processId, sendSignal } from "../../test-support/process-signal.ts";
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 const repository = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -28,6 +30,7 @@ describe.skipIf(!hasTmux)("a command on a tmux that gives no answer", () => {
   let root = "";
   let project = "";
   let pid = 0;
+  let server: TestServer | null = null;
   let env: Record<string, string> = {};
   const waiting: Socket[] = [];
 
@@ -58,7 +61,7 @@ describe.skipIf(!hasTmux)("a command on a tmux that gives no answer", () => {
   }
   /** The server stops right before it gets the first call of `command`. */
   const freezeBefore = (command: string) =>
-    standIn(`case " $* " in *" ${command} "*) kill -STOP ${pid};; esac`);
+    standIn(`case " $* " in *" ${command} "*) kill -STOP ${processId(pid)};; esac`);
 
   beforeEach(() => {
     // Short: a tmux socket's path has a small limit.
@@ -98,18 +101,22 @@ describe.skipIf(!hasTmux)("a command on a tmux that gives no answer", () => {
     git("worktree", "add", "-q", "-b", "ready", join(root, "ready"));
     tmux("new-session", "-d", "-s", "work", "cat");
     pid = Number(tmux("display-message", "-p", "#{pid}"));
+    server = testServer(pid);
     standIn("");
   });
 
   function wake() {
     for (const socket of waiting.splice(0)) socket.destroy();
-    if (pid) process.kill(pid, "SIGCONT");
+    if (pid) sendSignal(pid, "SIGCONT");
   }
-  afterEach(() => {
-    wake();
+  afterEach(async () => {
+    for (const socket of waiting.splice(0)) socket.destroy();
     pid = 0;
+    if (server) await endTestServer(server);
+    server = null;
+    // A server that a command of the test started, after this one ended.
     spawnSync("tmux", ["kill-server"], { env, stdio: "ignore" });
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   });
 
   function run(...command: string[]) {
@@ -160,14 +167,14 @@ describe.skipIf(!hasTmux)("a command on a tmux that gives no answer", () => {
   }
 
   it("every command stops and says so when tmux is frozen", async () => {
-    process.kill(pid, "SIGSTOP");
+    sendSignal(pid, "SIGSTOP");
     await allSayNobodyKnows("did not answer within 5 s");
   });
 
   // macOS refuses a connection when the queue is full. Linux lets tmux wait in connect().
   it("every command stops and says so when tmux is frozen and its queue is full", async () => {
     const socket = tmux("display-message", "-p", "#{socket_path}");
-    process.kill(pid, "SIGSTOP");
+    sendSignal(pid, "SIGSTOP");
     for (let refused = false; !refused && waiting.length <= 300; ) {
       const connection = createConnection(socket);
       refused = await new Promise<boolean>((resolve) => {
@@ -188,7 +195,7 @@ describe.skipIf(!hasTmux)("a command on a tmux that gives no answer", () => {
     [["status", "--json"], (data: Record<string, unknown>) => data],
     [["inspect", "--json"], (data: Record<string, unknown>) => data.tmux],
   ] as const)("gives null and the reason in %s", async (command, part) => {
-    process.kill(pid, "SIGSTOP");
+    sendSignal(pid, "SIGSTOP");
     const { code, out } = await run(...command);
     expect(code).toBe(1);
     expect(part(JSON.parse(out) as Record<string, unknown>)).toMatchObject({

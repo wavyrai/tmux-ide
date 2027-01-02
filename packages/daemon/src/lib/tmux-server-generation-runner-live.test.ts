@@ -176,7 +176,7 @@ it.skipIf(spawnSync("tmux", ["-V"], { stdio: "ignore" }).status !== 0)(
           };
           const result = asynchronous
             ? await inventory.readRunner.run(command)
-            : inventory.runner.run(command);
+            : await inventory.runner.run(command);
           expect(result.status).toBe("failed");
           expect(native(["show-options", "-gqv", "@maintenance"])).toBe("");
         } finally {

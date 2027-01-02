@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.9.40
+
+App and CLI:
+
+- When the computer is very busy, the daemon no longer takes an answer of tmux that came too late for an empty one (#1198). After a short freeze, the list of panes could look empty, and the daemon then closed every chat. The same holds for late answers of `ps`, `lsof` and `git`: a chat could take a pane with a paused editor in it, and a second tmux server could start beside the first.
+- A chat no longer takes a pane, and `tmux-ide restore` no longer ends a session, in which a loop of short commands runs (#1198). Between two rounds such a shell looks as if it waits at its prompt.
+- When macOS doesn't say in time which program has the socket of tmux, no new server is started, also when the socket file is gone (#1198). The message names the command that says what to do.
+- When the system can't start tmux, the message says why, such as a file for another processor (#1198).
+- The background service recognizes your tmux server when the path of its socket has an accent, such as `/tmp/wörk/tmux.sock`, and the service runs without a UTF-8 locale. Until now it called that server offline. It also notices when such a server is replaced; that failed in every locale.
+- When tmux doesn't say its version, `tmux-ide doctor` names the program and gives the reason in plain words, not `spawnSync … ETIMEDOUT` (#1198). A tmux that doesn't react to the request to stop no longer holds up doctor, the start of the background service or `servers upgrade` at that question.
+- On macOS, a command takes the tmux on your PATH also while the server is too busy to answer (#1198). It took that server for a dead one, and used the tmux that comes with tmux-ide.
+- Making a new session or opening a folder no longer makes the daemon stand still for everybody (#1238). That took a moment each time, and while tmux was paused 5 seconds or longer. When tmux doesn't answer, nothing is started, and the answer says so. When tmux falls silent halfway, the answer is that nobody knows whether the session was made. The daemon doesn't make a second one: open the same folder again, or make a session with the same name in the same folder, and you get the one that is there, finished.
+- Starting, stopping, restarting or closing an agent, and making a new pane, no longer make the daemon stand still for everybody either (#1238). When tmux doesn't answer, nothing is done, and the answer says so. When tmux falls silent halfway, the answer is that nobody knows whether it was done, and the daemon doesn't do it again by itself. Ask for the same agent again within two minutes, and you get the one that is there, finished, not a second one. A new terminal is different: after a lost answer the next click makes another one, so there can be an empty one too many. The first one stays as it is, because you can be at work in it by now.
+- Nor does starting a chat with an agent, or sending text to a pane from another pane (#1238). When tmux falls silent while a chat starts, the answer is that nobody knows whether it started. Ask for the same chat again, and you get that one, not a second one; without that it also appears by itself once tmux answers. When the daemon starts while tmux is silent, the chats in your panes come back as soon as tmux answers; until now they stayed away until the next start.
+- A chat that takes over a pane no longer ends what you start there while its agent starts (#1238). It looks at the pane again once the agent is there, so taking over a pane now takes about 1.3 seconds. When the pane is in use, it stays as it is, and the answer says why. When you ask for two chats in the same pane at once, you get one.
+- When a tmux hook of yours stops a chat from starting, nothing of that chat stays behind (#1238). A pane that it was about to take over can become a chat again.
+- When the name of a new agent's session is taken, the message names that session and says what you can do (#1238).
+- A new pane that has no room says so. The message was that the pane could not be cleaned up safely, though nothing had been made (#1238).
+- A new pane beside another one no longer puts its mark on the wrong pane (#1238). That happened when the pane to split wasn't the one in use. It did no harm while tmux answered. When tmux took longer than 5 seconds for the split, tmux-ide could take another pane of the same session for the new one and give it the new pane's name. When tmux then missed a second answer as well, tmux-ide closed that pane.
+- Opening or closing a terminal the older way, resizing a split, and taking in another tmux server no longer make the daemon stand still for everybody while tmux doesn't answer (#1238). Stopping the daemon no longer waits long for that tmux; the next start removes a view that is left.
+- A client of the older kind of terminal that is cut off no longer leaves a tmux process and a terminal behind in the daemon (#1238). On macOS, which has 511 terminals, enough of these can keep new panes from opening.
+
 ## 2.9.39
 
 Removed:

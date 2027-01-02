@@ -32,6 +32,9 @@ it("a call that reaches its limit is a timeout, never an empty answer", async ()
   expect(await codeOf(() => readTmux(tmux, ["list-sessions"], limit))).toBe("TMUX_TIMEOUT");
   expect(await codeOf(() => changeTmuxAsync(tmux, ["set"], limit))).toBe("TMUX_TIMEOUT");
   expect(await codeOf(() => openTmux(tmux, ["display-menu"], limit))).toBe("no error");
+  // It ended in time, but its output didn't.
+  script("echo %1\nsleep 2 &");
+  expect(await codeOf(() => changeTmuxAsync(tmux, ["list-panes"], limit))).toBe("TMUX_TIMEOUT");
 });
 
 it("too much output, a missing session and no tmux are errors of their own", async () => {
@@ -42,4 +45,10 @@ it("too much output, a missing session and no tmux are errors of their own", asy
   expect(await codeOf(() => changeTmuxAsync(tmux, ["set"]))).toBe("SESSION_NOT_FOUND");
   rmSync(join(folder, "tmux"));
   expect(await codeOf(() => readTmux(tmux, ["list-keys"]))).toBe("TMUX_NOT_FOUND");
+});
+
+it("a file that isn't a program fails with an error of ours", async () => {
+  writeFileSync(join(folder, "tmux"), "\0not a program", { mode: 0o755 });
+  expect(await codeOf(() => readTmux(tmux, ["list-keys"]))).toBe("TMUX_ERROR");
+  expect(await codeOf(() => changeTmuxAsync(tmux, ["set"]))).toBe("TMUX_ERROR");
 });

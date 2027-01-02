@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { TmuxReadStopped } from "./bounded-tmux-read.ts";
 import { respawnPaneHeld } from "./respawn-pane-held.ts";
 
 const RESPAWN = ["respawn-pane", "-k", "-t", "%3", "claude"];
@@ -70,6 +71,24 @@ describe("respawnPaneHeld", () => {
       expect(calls.at(-1)).toEqual(RESPAWN);
     }
   });
+
+  it.each(["list-clients", "list-panes", "refresh-client"])(
+    "doesn't respawn when %s gets no answer, and releases what it may have held",
+    async (silent) => {
+      const calls: (readonly string[])[] = [];
+      const run = async (args: readonly string[]) => {
+        calls.push(args);
+        if (args[0] === silent && !args.at(-1)!.endsWith(":on")) throw new TmuxReadStopped();
+        if (args[0] === "list-panes") return PANES;
+        return args[0] === "list-clients" ? "1 $1 off client-10\n1 $5 off client-11" : "";
+      };
+      await expect(respawnPaneHeld(run, "%3", RESPAWN)).rejects.toThrow(TmuxReadStopped);
+      expect(calls.some((args) => args[0] === "respawn-pane")).toBe(false);
+      expect(calls.filter((args) => args[0] === "refresh-client")).toEqual(
+        silent === "refresh-client" ? [output("client-10", "off"), output("client-10", "on")] : [],
+      );
+    },
+  );
 
   it("releases every client when the respawn fails, and reports the failure", async () => {
     const { calls, run } = recorder(

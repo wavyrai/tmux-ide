@@ -1,7 +1,6 @@
-import { tmuxArguments } from "./tmux-command-line.ts";
+import { changeTmuxAsync, type TmuxError, type TmuxServer } from "@tmux-ide/tmux-bridge";
 import { withBundledTmuxResources } from "./bundled-tmux.ts";
-import { execFile } from "node:child_process";
-export const BOUNDED_TMUX_KILL_GRACE_MS = 250;
+
 /** Enough for a start mark and the metadata lines before a reply, and for tmux's own message. */
 const FAILURE_STDOUT_CHARS = 2_100;
 const FAILURE_STDERR_CHARS = 4_096;
@@ -9,88 +8,69 @@ const FAILURE_STDERR_CHARS = 4_096;
 export class TmuxReadStopped extends Error {}
 
 /**
- * Read-only child ownership: TERM at deadline/abort, KILL after grace; settle
- * after close. "close" needs every holder of the pipes to let go, so once the
- * child has been killed the read settles one more grace later regardless: a
- * wrapper's lingering grandchild must not turn a deadline into a hang (#839).
- * A failure carries the start of what the child wrote (`stdout`, `stderr`).
+ * The server and the command in a line that names its server first, as the
+ * daemon's runners build it. The entry that starts tmux adds `-N` and `-u`
+ * itself; a line without `-N` may start its server.
  */
-export function boundedTmuxRead(
+export function tmuxCallOf(line: readonly string[]): {
+  readonly select: TmuxServer["select"];
+  readonly args: readonly string[];
+  readonly mayStartServer: boolean;
+} {
+  const [flag, socket] = line;
+  const named = (flag === "-S" || flag === "-L") && socket !== undefined;
+  let start = named ? 2 : 0;
+  let mayStartServer = true;
+  for (; line[start] === "-N" || line[start] === "-u"; start += 1)
+    if (line[start] === "-N") mayStartServer = false;
+  return {
+    select: named ? [flag, socket] : ["-L", "default"],
+    args: line.slice(start),
+    mayStartServer,
+  };
+}
+
+/**
+ * Asks tmux without holding up the daemon, within a limit and until `signal`.
+ * It settles when the client is gone and its output is closed; for a program
+ * that still has that output open it waits no longer than the limit (#839). A
+ * failure is Node's error, with the start of what the client wrote (`stdout`,
+ * `stderr`), or {@link TmuxReadStopped}.
+ */
+export async function boundedTmuxRead(
   executable: string,
-  args: readonly string[],
+  line: readonly string[],
   options: {
     env: NodeJS.ProcessEnv;
     signal?: AbortSignal;
     timeoutMs?: number;
     maxBuffer?: number;
-    /** For the child's standard input; without it that is empty. */
+    /** For the client's standard input; without it that is empty. */
     input?: string;
   },
 ): Promise<string> {
-  if (options.signal?.aborted) return Promise.reject(new Error("Tmux read cancelled"));
-  return new Promise((resolve, reject) => {
-    let output = "";
-    let errorOutput = "";
-    let failure: Error | null = null;
-    let escalation: ReturnType<typeof setTimeout> | null = null;
-    const child = execFile(
-      executable,
-      tmuxArguments(args),
-      {
-        encoding: "utf8",
-        env: withBundledTmuxResources(executable, options.env),
-        maxBuffer: options.maxBuffer ?? 1024 * 1024,
-        windowsHide: true,
-      },
-      (error, stdout, stderr) => {
-        failure ??= error;
-        output = stdout;
-        errorOutput = stderr;
-      },
-    );
-    let abandon: ReturnType<typeof setTimeout> | null = null;
-    let settled = false;
-    const settle = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(deadline);
-      if (escalation) clearTimeout(escalation);
-      if (abandon) clearTimeout(abandon);
-      options.signal?.removeEventListener("abort", stop);
-      if (failure)
-        reject(
-          Object.assign(failure, {
-            stdout: output.slice(0, FAILURE_STDOUT_CHARS),
-            stderr: errorOutput.slice(0, FAILURE_STDERR_CHARS),
-          }),
-        );
-      else resolve(output);
-    };
-    const stop = () => {
-      failure ??= new TmuxReadStopped("Tmux read cancelled or deadline exceeded");
-      if (escalation) return;
-      child.kill("SIGTERM");
-      escalation = setTimeout(() => {
-        child.kill("SIGKILL");
-        abandon = setTimeout(() => {
-          child.stdout?.destroy();
-          child.stderr?.destroy();
-          settle();
-        }, BOUNDED_TMUX_KILL_GRACE_MS);
-        abandon.unref?.();
-      }, BOUNDED_TMUX_KILL_GRACE_MS);
-      escalation.unref?.();
-    };
-    const deadline = setTimeout(stop, options.timeoutMs ?? 5000);
-    deadline.unref?.();
-    options.signal?.addEventListener("abort", stop, { once: true });
-    // The child can end without reading it; its exit says what happened.
-    child.stdin?.once("error", () => undefined);
-    child.stdin?.end(options.input);
-    child.once("error", (error) => {
-      failure ??= error;
+  // Not TmuxReadStopped: here it is certain that tmux did nothing.
+  if (options.signal?.aborted) throw new Error("Tmux read cancelled");
+  const { select, args, mayStartServer } = tmuxCallOf(line);
+  const environment = withBundledTmuxResources(executable, options.env);
+  try {
+    return await changeTmuxAsync({ executable, environment, select }, args, {
+      mayStartServer,
+      limitMs: options.timeoutMs ?? 5_000,
+      maxOutput: options.maxBuffer,
+      signal: options.signal,
+      input: options.input,
     });
-    child.once("close", settle);
-    if (options.signal?.aborted) stop();
-  });
+  } catch (error) {
+    const { code, cause } = error as TmuxError;
+    const { stdout = "", stderr = "" } = (cause ?? {}) as { stdout?: string; stderr?: string };
+    const failure =
+      code === "TMUX_TIMEOUT" || code === "TMUX_CANCELLED"
+        ? new TmuxReadStopped("Tmux read cancelled or deadline exceeded")
+        : ((cause ?? error) as Error);
+    throw Object.assign(failure, {
+      stdout: stdout.slice(0, FAILURE_STDOUT_CHARS),
+      stderr: stderr.slice(0, FAILURE_STDERR_CHARS),
+    });
+  }
 }
