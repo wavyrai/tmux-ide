@@ -60,7 +60,7 @@ async function retained(service: MirrorService) {
   return { subscription, target, snapshots };
 }
 
-it.each(["valid", "retired", "replaced", "layout", "revoked"] as const)(
+it.each(["valid", "retired", "replaced", "layout", "revoked", "promise"] as const)(
   "revalidates retained canonical authority after asynchronous native preparation: %s",
   async (scenario) => {
     const r = rig();
@@ -97,6 +97,7 @@ it.each(["valid", "retired", "replaced", "layout", "revoked"] as const)(
           "22222222-2222-4222-8222-222222222222",
           () => {
             if (!allowed) throw new Error("geometry revoked");
+            if (scenario === "promise") return Promise.resolve();
           },
           run,
         )

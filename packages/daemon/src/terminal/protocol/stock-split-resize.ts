@@ -16,6 +16,7 @@
  * `#{window_layout}` in the format the mirror holds; other clients read JSON.
  */
 import { randomUUID } from "node:crypto";
+import { authorizeNow } from "../../lib/authorize-now.ts";
 import { parseLayoutTree, type LayoutTreeNode } from "./layout-parse.ts";
 import {
   locateSplit,
@@ -230,7 +231,7 @@ export async function resizeStockSplit(
     options,
     marker,
   );
-  authorizeBeforeEffect();
+  authorizeNow(authorizeBeforeEffect);
   let reply: string[];
   try {
     reply = await io.send(command);

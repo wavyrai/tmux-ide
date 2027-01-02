@@ -4,6 +4,7 @@ import {
   type WorkspaceMultiplexerIntent,
 } from "@tmux-ide/contracts";
 import type { SessionRuntimeRegistry } from "../terminal/session-runtime/registry.ts";
+import { authorizeNow } from "./authorize-now.ts";
 import type { createGuardedNativeSplitResize } from "./guarded-native-split-resize.ts";
 import { WorkspaceMultiplexerError } from "./workspace-multiplexer-verbs.ts";
 
@@ -27,7 +28,7 @@ export async function executeCanonicalSplitMutation(
   const authorize = () => {
     if (options.resolveSession(intent.workspaceName) !== session)
       throw new WorkspaceMultiplexerError("workspace_unavailable");
-    authorizeBeforeEffect();
+    authorizeNow(authorizeBeforeEffect);
   };
   authorize();
   const resource = await options.registry.readWindowSplitLayout(session, intent.target.window);

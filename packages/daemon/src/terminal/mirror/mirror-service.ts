@@ -17,6 +17,7 @@ import { RegisteredWindowGuard, type RegisteredWindowReader } from "./registered
 import type { OwnedViewerAdapter } from "./owned-viewer-adapter.ts";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { authorizeNow } from "../../lib/authorize-now.ts";
 import { resolveTmuxExecutable, tmuxClientEnvironment } from "../../lib/tmux-client-execution.ts";
 import {
   captureUnixSocketIdentity,
@@ -616,7 +617,7 @@ export class MirrorService {
     const successor = current().prepareSuccessor(captured);
     const authorize = () => {
       current().resolve(captured);
-      authorizeBeforeEffect();
+      authorizeNow(authorizeBeforeEffect);
     };
     const result = entry!.stockSplitEpoch
       ? await resizeStockSplit(resolved.request, resolved.session.created, authorize, {

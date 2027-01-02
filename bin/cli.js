@@ -33236,6 +33236,20 @@ var init_native_split_capability = __esm({
   }
 });
 
+// packages/daemon/src/lib/authorize-now.ts
+function authorizeNow(check2) {
+  const answer = check2();
+  if (typeof answer?.then !== "function") return;
+  void Promise.resolve(answer).catch(() => {
+  });
+  throw new Error("A permission check must answer at once here");
+}
+var init_authorize_now = __esm({
+  "packages/daemon/src/lib/authorize-now.ts"() {
+    "use strict";
+  }
+});
+
 // packages/daemon/src/lib/tmux-server-process.ts
 import { execFile as execFile6 } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -36292,7 +36306,7 @@ async function executeCanonicalSplitMutation(options, operationId, input, author
   const authorize = () => {
     if (options.resolveSession(intent.workspaceName) !== session)
       throw new WorkspaceMultiplexerError("workspace_unavailable");
-    authorizeBeforeEffect();
+    authorizeNow(authorizeBeforeEffect);
   };
   authorize();
   const resource3 = await options.registry.readWindowSplitLayout(session, intent.target.window);
@@ -36326,6 +36340,7 @@ var init_canonical_split_mutation = __esm({
   "packages/daemon/src/lib/canonical-split-mutation.ts"() {
     "use strict";
     init_src2();
+    init_authorize_now();
     init_workspace_multiplexer_verbs();
   }
 });
@@ -36471,7 +36486,7 @@ function createGuardedNativeSplitResize(options) {
       ];
       try {
         if (!supported()) throw new Error("Native owner retired");
-        captured.authorizeBeforeEffect();
+        authorizeNow(captured.authorizeBeforeEffect);
       } catch {
         authorityRetired = true;
         throw new Error("Split resize authority retired");
@@ -36495,6 +36510,7 @@ var init_guarded_native_split_resize = __esm({
     "use strict";
     init_layout_parse();
     init_native_split_resize();
+    init_authorize_now();
     init_native_operation_command();
     init_native_operation_reply();
   }
@@ -36606,7 +36622,7 @@ async function resizeStockSplit(request3, sessionCreated, authorizeBeforeEffect,
     options,
     marker
   );
-  authorizeBeforeEffect();
+  authorizeNow(authorizeBeforeEffect);
   let reply;
   try {
     reply = await io.send(command4);
@@ -36644,6 +36660,7 @@ var span, start, STOCK_SPLIT_OPTIONS_FORMAT;
 var init_stock_split_resize = __esm({
   "packages/daemon/src/terminal/protocol/stock-split-resize.ts"() {
     "use strict";
+    init_authorize_now();
     init_layout_parse();
     init_native_split_resize();
     span = (node, axis) => axis === "cols" ? node.width : node.height;
@@ -51349,6 +51366,7 @@ var init_mirror_service = __esm({
     init_stock_split_resize();
     init_shared_window_index();
     init_registered_window_guard();
+    init_authorize_now();
     init_tmux_client_execution();
     init_unix_socket_authority();
     init_src();
@@ -51701,7 +51719,7 @@ var init_mirror_service = __esm({
         const successor = current().prepareSuccessor(captured);
         const authorize = () => {
           current().resolve(captured);
-          authorizeBeforeEffect();
+          authorizeNow(authorizeBeforeEffect);
         };
         const result2 = entry.stockSplitEpoch ? await resizeStockSplit(resolved2.request, resolved2.session.created, authorize, {
           readOptions: (windowId) => entry.channel.stockSplitOptions(windowId),
@@ -76710,6 +76728,7 @@ var init_registry2 = __esm({
   "packages/daemon/src/terminal/session-runtime/registry.ts"() {
     "use strict";
     init_stock_capture_fidelity();
+    init_authorize_now();
     init_src2();
     init_mirror_service();
     init_semantic_mutation_executor();
@@ -77347,8 +77366,8 @@ var init_registry2 = __esm({
           origin: authenticatedOrigin ?? "sdk",
           authenticatedSourceSemanticPaneId,
           authorizeBeforeEffect: requiresGeometry ? () => {
-            authorizeBeforeEffect?.();
-            authorizeGeometry();
+            if (authorizeBeforeEffect) authorizeNow(authorizeBeforeEffect);
+            authorizeNow(authorizeGeometry);
           } : authorizeBeforeEffect
         });
       }
@@ -90798,7 +90817,7 @@ async function createNativeTmuxServerOwner(options) {
             () => {
               assertOpen();
               if (!authorizeBeforeEffect) throw new Error("Missing execution authorization");
-              authorizeBeforeEffect();
+              authorizeNow(authorizeBeforeEffect);
             }
           );
         if (intent.verb === "workspace.pane.read")
@@ -91204,6 +91223,7 @@ var init_tmux_server_owner = __esm({
     init_native_surface_context();
     init_shell();
     init_native_split_capability();
+    init_authorize_now();
     init_canonical_split_mutation();
     init_guarded_native_split_resize();
     init_src();

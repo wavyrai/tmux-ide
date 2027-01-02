@@ -65,7 +65,8 @@ export interface SessionRuntimeInteractionContext {
 }
 /**
  * Throws, or rejects, when the caller may not do this any more. Only the pane
- * reads and sends may give a promise: nothing else waits for it.
+ * reads and sends may give a promise: nothing else waits for it, and a split
+ * resize refuses it (authorizeNow).
  */
 export type AuthorizeBeforeEffect = () => void | Promise<void>;
 export interface SessionRuntimeAutomationAuthority extends SessionRuntimeInteractionContext {
