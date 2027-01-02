@@ -14,8 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest chats 3 times", ref: 6779eb2144a4648659d021179d15d2cd65979de9, files: "src/chat/chat-agent-state-live.test.ts src/chat/chat-panes-live.test.ts src/chat/chat-runtime-live.test.ts src/chat/chat-runtime-scope-live.test.ts" }
-          - { name: "rest units 3 times, normal config", ref: 6779eb2144a4648659d021179d15d2cd65979de9, files: "src/chat/chat-runtime-server.test.ts src/chat/chat-runtime.test.ts src/lib/process-work.test.ts src/restore-marks.test.ts" }
+          - { name: "rest chatstate a 3 times", ref: 4c5c47a1e0c0dc52dda2539b076a1cdf56cc4dfc, files: "src/chat/chat-agent-state-live.test.ts" }
+          - { name: "rest chatstate b 3 times", ref: 4c5c47a1e0c0dc52dda2539b076a1cdf56cc4dfc, files: "src/chat/chat-agent-state-live.test.ts" }
+          - { name: "rest chatstate c 3 times", ref: 4c5c47a1e0c0dc52dda2539b076a1cdf56cc4dfc, files: "src/chat/chat-agent-state-live.test.ts" }
+          - { name: "rest chatstate d 3 times", ref: 4c5c47a1e0c0dc52dda2539b076a1cdf56cc4dfc, files: "src/chat/chat-agent-state-live.test.ts" }
+          - { name: "rest chats", ref: 4c5c47a1e0c0dc52dda2539b076a1cdf56cc4dfc, files: "src/chat/chat-panes-live.test.ts src/chat/chat-runtime-live.test.ts src/chat/chat-runtime-scope-live.test.ts" }
     steps:
       - uses: actions/checkout@v4
         with:
